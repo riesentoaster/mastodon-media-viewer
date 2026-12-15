@@ -119,12 +119,16 @@ function isNewer(a, b) {
   return a.length === b.length ? a > b : a.length > b.length;
 }
 
+function inRange(id, [newest, oldest]) {
+  return !isNewer(id, newest) && !isNewer(oldest, id);
+}
+
 // Merges all sources into one list, newest first. Each source is paged separately, and a post is
-// only taken once every source has been loaded at least that far back. Only posts older than
-// startId are loaded, if given.
-function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'], startId = '') {
+// only taken once every source has been loaded at least that far back.
+// Optional: types of media to keep; startId, to load only older posts; seen, the posts to skip.
+function createFeed(server, show, isAllowed, { types = ['image', 'gifv', 'video'], startId = '', seen = [] } = {}) {
   const source = (filters, getPath) =>
-    ({ label: filters.map(filterLabel).join(', '), getPath, buffer: [], maxId: startId, done: false, error: null });
+    ({ filters, label: filters.map(filterLabel).join(', '), ranges: seenRanges(seen, filters[0]), getPath, buffer: [], maxId: startId, done: false, error: null });
   const tags = show.filter(f => f.type === 'tag');
   const sources = show.filter(f => f.type === 'account').map(f => {
     let id;
@@ -133,20 +137,28 @@ function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'],
       return `accounts/${id}/statuses?`;
     });
   });
-  for (let i = 0; i < tags.length; i += TAGS_PER_REQUEST) {
-    const group = tags.slice(i, i + TAGS_PER_REQUEST);
+  // Hashtags can only share a request if the same posts can be skipped for all of them.
+  const alike = Object.values(Object.groupBy(tags, f => JSON.stringify(seenRanges(seen, f))));
+  const groups = alike.flatMap(list => list.flatMap((_, i) => (i % TAGS_PER_REQUEST ? [] : [list.slice(i, i + TAGS_PER_REQUEST)])));
+  for (const group of groups) {
     const [first, ...others] = group.map(f => encodeURIComponent(f.value));
     sources.push(source(group, async () => `timelines/tag/${first}?${others.map(t => `any[]=${t}&`).join('')}`));
   }
-  const seen = new Set();
+  const loaded = new Set();
+  let newestId = ''; // of everything the server returned, including posts that are skipped
+  const isSeen = post => seen.some(s => s.ranges.some(r => inRange(post.id, r)) && matchesAny(post, [s], server));
 
   async function fetchPage(s) {
+    const range = s.maxId && s.ranges.find(r => inRange(s.maxId, r));
+    if (range) s.maxId = range[1]; // jump to the end of the stretch that was already seen
     try {
       const page = await api(server, await s.getPath() + 'only_media=true&limit=40' + (s.maxId && '&max_id=' + s.maxId));
       if (!Array.isArray(page)) throw new ApiError('network');
-      s.buffer = page;
+      s.buffer = page.filter(post => !isSeen(post));
       s.done = !page.length;
-      if (page.length) s.maxId = page.at(-1).id;
+      if (!page.length) return;
+      s.maxId = page.at(-1).id;
+      if (!newestId || isNewer(page[0].id, newestId)) newestId = page[0].id;
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       s.error = e;
@@ -164,7 +176,7 @@ function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'],
       // These affect everything, so wait instead of skipping ahead without the source.
       const blocked = broken.find(s => ['network', 'limit'].includes(s.error.kind));
       if (blocked) return result('error', blocked.error);
-      failed.push(...broken.map(s => ({ label: s.label, error: s.error })));
+      failed.push(...broken.map(s => ({ label: s.label, filters: s.filters, error: s.error })));
       if (sources.length && sources.every(s => s.error)) return result('error', sources[0].error);
 
       const live = sources.filter(s => !s.done && !s.error);
@@ -173,8 +185,8 @@ function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'],
         const newest = live.reduce((a, b) => (isNewer(b.buffer[0].id, a.buffer[0].id) ? b : a));
         const post = newest.buffer.shift();
         post.media_attachments = post.media_attachments.filter(m => types.includes(m.type));
-        if (seen.has(post.uri) || !post.media_attachments.length) continue;
-        seen.add(post.uri);
+        if (loaded.has(post.uri) || !post.media_attachments.length) continue;
+        loaded.add(post.uri);
         posts.push(post);
         if (isAllowed(post)) allowed++;
       }
@@ -187,14 +199,14 @@ function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'],
     sources.forEach(s => { s.error = null; });
     return loadMore();
   }
-  return { loadMore, retry };
+  return { loadMore, retry, newestId: () => newestId };
 }
 
 // ---------- Viewer ----------
 
 const $ = id => document.getElementById(id);
 
-let settings; // {show: filter[], exclude: filter[], photos, videos, blur, server}; only change() may replace it
+let settings; // {show: filter[], exclude: filter[], photos, videos, blur, skipSeen, server}; only change() may replace it
 
 let activeFeed;
 let posts = []; // everything loaded, including excluded posts
@@ -297,7 +309,12 @@ function createPanel(post) {
 function start(keep = null) {
   const { server, show, photos, videos } = settings;
   activeFeed = createFeed(server, photos || videos ? show : [], post => !matchesAny(post, settings.exclude, settings.server),
-    [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])], keep?.id);
+    {
+      types: [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])],
+      startId: keep?.id,
+      seen: settings.skipSeen ? seenOn(seenBefore, server) : [],
+    });
+  startRun(keep);
   posts = keep ? posts.slice(0, posts.indexOf(keep) + 1).filter(post => matchesAny(post, show, server)) : [];
   const kept = new Map(posts.map(post => [post.uri, panels.get(post.uri)]));
   panels.forEach((panel, uri) => { if (!kept.has(uri)) { panel.remove(); panels.delete(uri); } });
@@ -326,6 +343,7 @@ async function load(method = 'loadMore') {
     }
     state = result.status;
     lastError = result.error;
+    if (state !== 'error') result.failed.forEach(f => f.filters.forEach(filter => run.delete(filterLabel(filter))));
     if (result.failed.length) {
       const { error } = result.failed[0];
       const reason = error.kind === 'notfound' ? '' : explain(error) + ' ';
@@ -379,6 +397,7 @@ function settle(index) {
     panel.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
     panel.querySelectorAll('.chip').forEach(node => node.mark());
   }
+  recordSeen();
   updateVideo();
   if (state === 'more' && shown.length - current < 8) load();
 }
@@ -430,8 +449,9 @@ function drawEnd() {
   const button = (textContent, method) => el('button', { textContent, onclick: () => load(method) });
   if (!settings.show.length) return $('end').replaceChildren('Add a hashtag or account above to start.');
   if (!settings.photos && !settings.videos) return $('end').replaceChildren('Photos and videos are both turned off in Filters.');
+  const nothing = settings.skipSeen ? 'No new posts.' : 'No more posts.';
   $('end').replaceChildren(...{
-    end: [posts.length && !shown.length ? 'No posts left. Remove an exclude to see more.' : 'No more posts.'],
+    end: [shown.length ? 'No more posts.' : posts.length ? 'No posts left. Remove an exclude to see more.' : nothing],
     paused: ['Nothing new in the last few pages because of your filters.', button('Keep looking', 'loadMore')],
     error: [lastError && explain(lastError), button('Retry', 'retry')],
   }[state] ?? ['Loading…']);
@@ -476,9 +496,92 @@ document.addEventListener('keydown', e => {
   move();
 }, true);
 
+// ---------- Seen posts ----------
+// Saved per server, for each hashtag and account, as ranges of post ids: everything from the
+// newest to the oldest id of a range has been on screen, or was hidden by the filters.
+// {'mastodon.social': [{type, value, ranges: [[newest, oldest], ...]}]}
+
+const SEEN_KEY = 'mastodon-media-viewer-seen';
+
+function loadSeen() {
+  try {
+    return { ...JSON.parse(localStorage.getItem(SEEN_KEY)) };
+  } catch {
+    return {}; // blocked or damaged
+  }
+}
+
+function saveSeen(seen) {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  } catch { /* blocked: nothing is skipped next time */ }
+}
+
+function seenOn(seen, server) {
+  const isRange = r => Array.isArray(r) && r.length === 2 && r.every(id => typeof id === 'string');
+  return Array.isArray(seen[server])
+    ? seen[server].filter(s => typeof s?.value === 'string' && Array.isArray(s.ranges)).map(s => ({ ...s, ranges: s.ranges.filter(isRange) }))
+    : [];
+}
+
+function seenRanges(seen, filter) {
+  return seen.find(s => sameFilter(s, filter))?.ranges ?? [];
+}
+
+// Adds a range and joins it with the ones it overlaps. Newest first.
+function addRange(ranges, [newest, oldest]) {
+  const apart = ranges.filter(r => isNewer(oldest, r[0]) || isNewer(r[1], newest));
+  for (const r of ranges) {
+    if (apart.includes(r)) continue;
+    if (isNewer(r[0], newest)) newest = r[0];
+    if (isNewer(oldest, r[1])) oldest = r[1];
+  }
+  return [...apart, [newest, oldest]].sort((a, b) => (isNewer(a[0], b[0]) ? -1 : 1));
+}
+
+// Only posts from earlier visits are skipped, so changing filters doesn't hide what was just on screen.
+let seenBefore = loadSeen();
+
+// Where the uninterrupted stretch that's being looked at began, for each source: label -> post id.
+// Sources that failed are left out, because posts may be missing.
+let run = new Map();
+let recorded = '';
+
+function startRun(keep) {
+  const start = filter => (keep ? run.get(filterLabel(filter)) ?? keep.id : null); // null: the feed's newest post
+  run = new Map(settings.show.map(filter => [filterLabel(filter), start(filter)]));
+  recorded = '';
+}
+
+function recordSeen() {
+  const oldest = (shown[current] ?? posts.at(-1))?.id;
+  if (!oldest || oldest === recorded) return;
+  recorded = oldest;
+  const { server } = settings;
+  const all = loadSeen();
+  let list = seenOn(all, server);
+  for (const filter of settings.show) {
+    const label = filterLabel(filter);
+    if (!run.has(label)) continue;
+    if (!run.get(label)) run.set(label, activeFeed.newestId());
+    if (isNewer(oldest, run.get(label))) continue; // scrolled up to before this source was added
+    const ranges = addRange(seenRanges(list, filter), [run.get(label), oldest]);
+    list = [...list.filter(s => !sameFilter(s, filter)), { ...filter, ranges }];
+  }
+  saveSeen({ ...all, [server]: list });
+}
+
+$('reset').onclick = () => {
+  const restore = (stored, before) => { saveSeen(stored); seenBefore = before; start(); };
+  const previous = [loadSeen(), seenBefore];
+  restore({}, {});
+  notify('Seen posts were reset', { undo: () => restore(...previous) });
+};
+
 // ---------- Settings and filter panel ----------
 
 const STORAGE_KEY = 'mastodon-media-viewer';
+const OPTIONS = ['photos', 'videos', 'blur', 'skipSeen']; // checkboxes, all on by default
 
 function loadSettings() {
   let stored;
@@ -493,6 +596,7 @@ function loadSettings() {
     photos: stored?.photos !== false,
     videos: stored?.videos !== false,
     blur: stored?.blur !== false,
+    skipSeen: stored?.skipSeen !== false,
     server: (typeof stored?.server === 'string' && cleanServer(stored.server)) || 'mastodon.social',
   };
 }
@@ -516,7 +620,7 @@ function change(next, message) {
   if (message) notify(message, { undo: () => change(previous) });
   else $('notice').hidden = true; // an older Undo would revert this change as well
   const differs = (...keys) => keys.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
-  if (differs('server', 'photos', 'videos')) start();
+  if (differs('server', 'photos', 'videos', 'skipSeen')) start();
   else if (differs('show')) start(posts.indexOf(shown[current]) > 0 ? shown[current] : null); // at the first post or the end, begin with the newest
   else render();
 }
@@ -556,7 +660,7 @@ function drawPanel() {
   for (const list of ['show', 'exclude']) {
     $(list).replaceChildren(...settings[list].map(f => chip(f, null, 'Remove', () => removeFilter(list, f))));
   }
-  for (const option of ['photos', 'videos', 'blur']) $(option).checked = settings[option];
+  for (const option of OPTIONS) $(option).checked = settings[option];
   $('server').value = server;
 }
 
@@ -570,7 +674,7 @@ $('add').onsubmit = async e => {
   if (added && input.value === typed) input.value = '';
 };
 
-for (const option of ['photos', 'videos', 'blur']) {
+for (const option of OPTIONS) {
   $(option).onchange = e => change({ ...settings, [option]: e.target.checked });
 }
 

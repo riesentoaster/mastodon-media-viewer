@@ -12,6 +12,12 @@ def saved(app):
     return json.loads(app.evaluate(f"localStorage.getItem('{KEY}')"))
 
 
+def reload(app):
+    """Reload as if no posts had been seen yet; test_seen.py covers skipping them."""
+    app.evaluate(f"localStorage.removeItem('{KEY}-seen')")
+    app.reload()
+
+
 def labels(app, which):
     return app.locator(f"#{which} .name").all_text_contents()
 
@@ -40,7 +46,7 @@ def test_add_hashtag_and_reload(app, server):
     app.keyboard.press("Enter")
     ready(app)
     assert text(app) == "post 0" and field(app).input_value() == ""
-    app.reload()
+    reload(app)
     ready(app)
     assert text(app) == "post 0" and labels(app, "show") == ["#lichen"]
     expect(app.locator("#filters")).not_to_have_attribute("open", "")
@@ -64,7 +70,7 @@ def test_exclude_from_post_and_undo(app, server):
     assert text(app) == "post 1" and app.evaluate("shown.length") == 3
     assert saved(app)["exclude"] == []
     panel(app).get_by_role("button", name="Exclude #moss").click()
-    app.reload()
+    reload(app)
     ready(app)
     assert app.evaluate("shown.length") == 2 and labels(app, "exclude") == ["#moss"]
 
@@ -183,7 +189,7 @@ def test_blur_checkbox(app, server):
     assert app.evaluate(blurred)
     app.get_by_label("Blur sensitive media").uncheck()
     assert not app.evaluate(blurred) and text(app) == "post 1"
-    app.reload()
+    reload(app)
     ready(app)
     assert not app.evaluate(blurred)
     assert not app.evaluate("document.getElementById('blur').checked")
@@ -209,7 +215,7 @@ def test_damaged_settings(app, server, stored):
     app.evaluate(f"s => localStorage.setItem('{KEY}', s)", stored)
     app.reload()
     assert text(app) == "Add a hashtag or account above to start."
-    assert app.evaluate("settings") == {"show": [], "exclude": [], "photos": True, "videos": True, "blur": True, "server": "mastodon.social"}
+    assert app.evaluate("settings") == {"show": [], "exclude": [], "photos": True, "videos": True, "blur": True, "skipSeen": True, "server": "mastodon.social"}
 
 
 def test_blocked_storage(app, server):
@@ -343,7 +349,7 @@ def test_photo_and_video_checkboxes(app, server):
     app.get_by_label("Videos and GIFs").uncheck()
     ready(app)
     assert kinds(app) == ["IMG", "IMG"]
-    app.reload()
+    reload(app)
     ready(app)
     assert kinds(app) == ["IMG", "IMG"]
     app.locator("#filters summary").click()

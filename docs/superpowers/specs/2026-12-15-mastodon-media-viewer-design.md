@@ -23,7 +23,7 @@ Simplicity is the top priority. When two solutions work, take the simpler one, a
 - Syncing between devices, history, archive, notifications.
 - Searching Mastodon by text (the server returns nothing without a login).
 - Boosts. Accounts show only the media posts they wrote themselves.
-- Querying several servers, balancing sources, remembering which posts were seen.
+- Querying several servers, balancing sources.
 
 ## Anti-goals
 
@@ -87,7 +87,8 @@ Folded into one line at the top by default:
   [ #hashtag, @user@server or a word ]  [Show] [Exclude]
   Show      #lichen ×   #swissalps ×   @ana@pixelfed.social ×
   Exclude   #ai ×   @spam@example.com ×   "giveaway" ×
-  ☑ Photos   ☑ Videos and GIFs   ☑ Blur sensitive media   Server [ mastodon.social ]
+  ☑ Photos   ☑ Videos and GIFs   ☑ Blur sensitive media
+  ☑ Skip posts I've seen   [Reset seen posts]   Server [ mastodon.social ]
 ```
 
 - One input: `#` means hashtag, `@` means account, anything else is text.
@@ -98,6 +99,17 @@ Folded into one line at the top by default:
 ### Photos and videos
 
 "Photos" and "Videos and GIFs" are both on by default. Turning one off removes that kind of media, and posts left without any. Posts with both keep the rest. Changing either restarts the feed from the newest post **(call)**. Added by the user on 2026-12-15.
+
+### Seen posts
+
+Added by the user on 2026-12-15. "Skip posts I've seen", on by default, skips posts that were on screen during an earlier visit, without requesting them again. "Reset seen posts" forgets them all, with Undo.
+
+- For each server, hashtag and account, the page saves ranges of post ids that were seen. When loading reaches a range, the next request starts after its end.
+- A newly added source has no range, so its older posts still appear, except those already seen through another source.
+- Hashtags only share a request if their ranges are the same.
+- Nothing is skipped within one visit, so changing filters doesn't hide what was just on screen. **(call)**
+- Posts inside a range that were hidden by filters count as seen. Turning the checkbox off shows them. A source that failed to load isn't recorded.
+- A post that reaches the server late can fall inside a range and be missed.
 
 ### Sensitive posts
 
@@ -113,7 +125,7 @@ Folded into one line at the top by default:
 
 ## How it works
 
-Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (sources, excludes, the three checkboxes, server) are stored in the browser's `localStorage`.
+Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (sources, excludes, checkboxes, server, seen ranges) are stored in the browser's `localStorage`.
 
 Everything is read from one server's public API, `mastodon.social` by default. Servers hold copies of each other's posts, so one is enough to start with.
 
