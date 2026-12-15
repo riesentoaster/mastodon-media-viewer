@@ -199,3 +199,25 @@ def test_changing_filters_keeps_the_sound_choice(app, server):
     start(app)
     ready(app)
     assert videos(app) == [(True, True)]
+
+
+def test_keys_work_after_using_a_video(app, server):
+    add_posts(server, 1, kind="video")
+    add_posts(server, 3)
+    start(app)
+    ready(app)
+    wait_until_moving(app)
+    app.locator("video").click()
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 1" and app.evaluate("document.querySelector('video').volume") == 1
+    app.keyboard.press("ArrowUp")
+    app.wait_for_timeout(600)  # or the two clicks count as a double click, which means fullscreen
+    app.locator("video").click()
+    assert app.evaluate("document.fullscreenElement") is None
+    app.mouse.wheel(0, 500)
+    app.wait_for_function("current === 1")
+    app.keyboard.press("Space")
+    app.wait_for_timeout(100)
+    assert videos(app) == [OFF]
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 2"

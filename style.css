@@ -24,6 +24,7 @@ p { margin: 0; }
 
 .info { padding: 20px; overflow-y: auto; display: grid; gap: 14px; align-content: start; border-left: 1px solid var(--line); }
 .text { white-space: pre-line; overflow-wrap: anywhere; }
+.text a { color: var(--show); }
 .text:empty { display: none; }
 .spoiler { font-weight: 600; overflow-wrap: anywhere; }
 .meta { color: var(--dim); font-size: 13px; }

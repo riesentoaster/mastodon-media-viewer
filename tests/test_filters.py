@@ -39,6 +39,8 @@ def test_same_filter(app, a, b, want):
     ("tag", "lichen", dict(tags=["Lichen"]), True),
     ("tag", "lichen", dict(tags=["lichens"]), False),
     ("tag", "zürich", dict(tags=["zurich"]), True),
+    ("tag", "łódź", dict(tags=["lodz"]), True),
+    ("tag", "kızılay", dict(tags=["Kizilay"]), True),
     ("account", "ana@mastodon.social", dict(acct="Ana"), True),
     ("account", "ana@mastodon.social", dict(acct="ana@other.example"), False),
     ("text", "cat", dict(text="<p>On vacation</p>"), False),
@@ -67,3 +69,8 @@ def test_plain_text_keeps_breaks_and_drops_markup(app):
 ])
 def test_strip_trailing_tags(app, text, want):
     assert app.evaluate("t => stripTrailingTags(t)", text) == want
+
+
+def test_plain_text_separates_list_items(app):
+    html = "<p>Pets:</p><ul><li>cats</li><li>dogs</li></ul><blockquote>quote</blockquote>after"
+    assert app.evaluate("h => plainText(h)", html).split() == ["Pets:", "cats", "dogs", "quote", "after"]

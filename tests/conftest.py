@@ -88,7 +88,7 @@ class FakeServer:
         else:
             return 404, {"error": "Record not found"}
         if "max_id" in query:
-            posts = [p for p in posts if int(p["id"]) < int(query["max_id"][0])]
+            posts = [p for p in posts if p["id"] < query["max_id"][0]]  # ids all have the same length
         return 200, posts[:min(40, int(query.get("limit", ["20"])[0]))]
 
 

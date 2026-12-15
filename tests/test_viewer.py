@@ -152,7 +152,7 @@ def test_paused_offers_to_keep_looking(app, server):
     add_posts(server, 250, tags=["lichen", "moss"])
     server.add(text="<p>found</p>")
     start(app, exclude=[{"type": "tag", "value": "moss"}])
-    expect(app.locator("#end")).to_contain_text("Nothing new in the last few pages because of your excludes.")
+    expect(app.locator("#end")).to_contain_text("Nothing new in the last few pages because of your filters.")
     assert len(server.requests) == 5
     app.get_by_role("button", name="Keep looking").click()
     app.wait_for_function("shown.length === 1")
@@ -262,3 +262,76 @@ def test_resize_keeps_the_post(app, server):
     app.set_viewport_size({"width": 500, "height": 500})
     app.wait_for_timeout(300)
     assert text(app) == "post 6" and app.evaluate("current") == 6
+
+
+def mid_swipe(app, position):
+    """Leave the feed between two posts, as a finger would."""
+    app.evaluate("""p => { const f = document.getElementById('feed'); f.style.scrollSnapType = 'none'; f.scrollTop = p * f.clientHeight; }""", position)
+
+
+def where(app):
+    return round(app.evaluate("() => { const f = document.getElementById('feed'); return f.scrollTop / f.clientHeight; }"), 1)
+
+
+def test_loading_does_not_interrupt_a_swipe(app, server):
+    add_posts(server, 80)
+    server.hold("max_id")
+    start(app)
+    app.wait_for_function("shown.length === 40")
+    app.evaluate("goTo(34)")
+    mid_swipe(app, 34.4)
+    server.release()
+    app.wait_for_function("shown.length === 80")
+    app.wait_for_timeout(200)
+    assert where(app) == 34.4
+
+
+def test_pausing_mid_swipe_does_not_move_the_post(app, server):
+    add_posts(server, 10)
+    start(app)
+    ready(app)
+    mid_swipe(app, 1.6)
+    app.wait_for_function("current === 2")
+    assert where(app) == 1.6
+
+
+def test_login_reason_is_shown_when_only_hashtags_need_it(app, server):
+    add_posts(server, 1, tags=[])
+    server.fail = {"/timelines/": 422}
+    start(app, show=(("tag", "lichen"), ("account", "ana@example.com")))
+    expect(app.locator("#notice")).to_contain_text("mastodon.social needs a login to read this.")
+    expect(app.locator("#notice")).to_contain_text("Couldn't load #lichen.")
+
+
+def test_unexpected_answer_is_reported(app, server):
+    add_posts(server, 1)
+    server.posts[0]["account"] = None
+    start(app)
+    expect(app.locator("#end")).to_contain_text("mastodon.social couldn't answer this request.")
+    expect(app.get_by_role("button", name="Retry")).to_be_visible()
+
+
+def test_links_in_text(app, server):
+    server.add(text='<p>See <a href="https://blog.example/a?b=1&amp;c=2"><span class="invisible">https://</span>blog.example/a</a>'
+                    ' by <a href="https://x.example/@bo" class="u-url mention">@<span>bo</span></a>'
+                    ' <a href="javascript:alert(1)">bad</a> <a href="/relative">odd</a></p>'
+                    '<p><a href="https://x.example/tags/moss" rel="tag">#<span>moss</span></a></p>')
+    start(app)
+    ready(app)
+    assert text(app) == "See https://blog.example/a by @bo bad odd"
+    links = app.locator(".text a")
+    assert links.evaluate_all("as => as.map(a => [a.textContent, a.getAttribute('href'), a.target, a.rel])") == [
+        ["https://blog.example/a", "https://blog.example/a?b=1&c=2", "_blank", "noopener"],
+        ["@bo", "https://x.example/@bo", "_blank", "noopener"],
+    ]
+    with app.expect_popup() as popup:
+        links.nth(1).click()
+    popup.value.close()
+    assert text(app).startswith("See")
+
+
+def test_link_before_trailing_hashtags(app, server):
+    server.add(text='<p>One</p><p>Two <a href="https://a.example">https://a.example</a></p><p>#lichen #moss</p>')
+    start(app)
+    ready(app)
+    assert text(app) == "One\n\nTwo https://a.example"

@@ -6,7 +6,7 @@
 // Servers store #zürich as "zurich", so hashtags are compared without accents.
 function tagKey(name) {
   return name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC')
-    .replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/æ/g, 'ae');
+    .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/ı/g, 'i').replace(/[đð]/g, 'd');
 }
 
 // Returns null if the input can't be understood.
@@ -35,12 +35,37 @@ function fullAcct(account, server) {
   return (account.acct.includes('@') ? account.acct : `${account.acct}@${server}`).toLowerCase();
 }
 
-function plainText(html) {
+// The post's HTML as a detached document that is only read from, with line breaks as text.
+function parsePost(html) {
   const { body } = new DOMParser().parseFromString(html, 'text/html');
   body.querySelectorAll('script, style').forEach(e => e.remove());
   body.querySelectorAll('br').forEach(e => e.replaceWith('\n'));
-  body.querySelectorAll('p').forEach(e => e.append('\n\n'));
-  return body.textContent.replace(/\n{3,}/g, '\n\n').trim();
+  body.querySelectorAll('li').forEach(e => e.append('\n'));
+  body.querySelectorAll('p, ul, ol, pre, blockquote').forEach(e => e.append('\n\n'));
+  return body;
+}
+
+function plainText(html) {
+  return parsePost(html).textContent.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// The text to show, as strings and {text, href} links, without the block of hashtags at the end.
+function postText(html) {
+  const parts = [''];
+  const addText = text => { if (typeof parts.at(-1) === 'string') parts.push(parts.pop() + text); else parts.push(text); };
+  const walk = node => {
+    for (const child of node.childNodes) {
+      const href = child.tagName === 'A' ? child.getAttribute('href') : null;
+      if (child.nodeType === Node.TEXT_NODE) addText(child.data);
+      else if (/^https?:\/\//i.test(href) && !child.textContent.startsWith('#')) parts.push({ text: child.textContent, href });
+      else walk(child);
+    }
+  };
+  walk(parsePost(html));
+  const tidy = parts.map(part => (typeof part === 'string' ? part.replace(/\n{3,}/g, '\n\n') : part));
+  if (typeof tidy.at(-1) === 'string') tidy.push(stripTrailingTags(tidy.pop()).trimEnd());
+  if (typeof tidy[0] === 'string') tidy[0] = tidy[0].trimStart();
+  return tidy;
 }
 
 function stripTrailingTags(text) {
@@ -89,9 +114,14 @@ const TAGS_PER_REQUEST = 5; // servers silently ignore more
 const ENOUGH_POSTS = 10;
 const MAX_ROUNDS = 5; // so broad excludes can't use up the request allowance
 
+// Ids are numbers on Mastodon and letters on some compatible servers. Both sort this way.
+function isNewer(a, b) {
+  return a.length === b.length ? a > b : a.length > b.length;
+}
+
 // Merges all sources into one list, newest first. Each source is paged separately, and a post is
 // only taken once every source has been loaded at least that far back.
-function createFeed(server, show, isAllowed) {
+function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video']) {
   const source = (filters, getPath) =>
     ({ label: filters.map(filterLabel).join(', '), getPath, buffer: [], maxId: '', done: false, error: null });
   const tags = show.filter(f => f.type === 'tag');
@@ -139,9 +169,9 @@ function createFeed(server, show, isAllowed) {
       const live = sources.filter(s => !s.done && !s.error);
       if (!live.length) return result('end');
       while (live.every(s => s.buffer.length)) {
-        const newest = live.reduce((a, b) => (BigInt(b.buffer[0].id) > BigInt(a.buffer[0].id) ? b : a));
+        const newest = live.reduce((a, b) => (isNewer(b.buffer[0].id, a.buffer[0].id) ? b : a));
         const post = newest.buffer.shift();
-        post.media_attachments = post.media_attachments.filter(m => ['image', 'gifv', 'video'].includes(m.type));
+        post.media_attachments = post.media_attachments.filter(m => types.includes(m.type));
         if (seen.has(post.uri) || !post.media_attachments.length) continue;
         seen.add(post.uri);
         posts.push(post);
@@ -163,7 +193,7 @@ function createFeed(server, show, isAllowed) {
 
 const $ = id => document.getElementById(id);
 
-let settings; // {show: filter[], exclude: filter[], blur, server}; only change() may replace it
+let settings; // {show: filter[], exclude: filter[], photos, videos, blur, server}; only change() may replace it
 
 let activeFeed;
 let posts = []; // everything loaded, including excluded posts
@@ -232,7 +262,8 @@ function createPanel(post) {
   const info = el('div', { className: 'info' },
     el('div', { className: 'chips' }, postChip({ type: 'account', value: fullAcct(post.account, settings.server) })),
     el('p', { className: 'spoiler', textContent: post.spoiler_text, hidden: !post.spoiler_text }),
-    el('p', { className: 'text', textContent: stripTrailingTags(plainText(post.content)) }),
+    el('p', { className: 'text' }, ...postText(post.content).map(part => (typeof part === 'string' ? part
+      : el('a', { href: part.href, target: '_blank', rel: 'noopener', textContent: part.text })))),
     el('div', { className: 'chips' }, ...[...tags.values()].map(postChip)),
     el('p', { className: 'meta' }, new Date(post.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), ' · ', original));
 
@@ -261,7 +292,9 @@ function createPanel(post) {
 }
 
 function start() {
-  activeFeed = createFeed(settings.server, settings.show, post => !isExcluded(post, settings.exclude, settings.server));
+  const { server, show, photos, videos } = settings;
+  activeFeed = createFeed(server, photos || videos ? show : [], post => !isExcluded(post, settings.exclude, settings.server),
+    [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])]);
   posts = [];
   lastSeen = null;
   held = null;
@@ -277,19 +310,32 @@ async function load(method = 'loadMore') {
   const feed = activeFeed;
   state = 'loading';
   drawEnd();
-  const result = await feed[method]();
-  if (feed !== activeFeed) return; // the filters changed in the meantime
-  state = result.status;
-  lastError = result.error;
-  for (const post of result.posts) {
-    posts.push(post);
-    panels.set(post.uri, createPanel(post));
-    $('end').before(panels.get(post.uri));
+  const atEnd = current === shown.length;
+  try {
+    const result = await feed[method]();
+    if (feed !== activeFeed) return; // the filters changed in the meantime
+    for (const post of result.posts) {
+      panels.set(post.uri, createPanel(post));
+      posts.push(post);
+      $('end').before(panels.get(post.uri));
+    }
+    state = result.status;
+    lastError = result.error;
+    if (result.failed.length) {
+      const { error } = result.failed[0];
+      const reason = error.kind === 'notfound' ? '' : explain(error) + ' ';
+      notify(`${reason}Couldn't load ${result.failed.map(f => f.label).join(', ')}.`, { keep: true });
+    }
+  } catch (error) { // an answer we didn't expect: say so instead of loading forever
+    if (feed !== activeFeed) return;
+    console.error(error);
+    state = 'error';
+    lastError = new ApiError('http');
   }
-  if (result.failed.length) notify(`Couldn't load ${result.failed.map(f => f.label).join(', ')}.`, { keep: true });
   const position = current;
   applyExcludes();
-  goTo(position);
+  // Only scroll if new posts took the place of the end panel. Otherwise it could interrupt a swipe.
+  if (atEnd) goTo(position); else settle(position);
 }
 
 function applyExcludes() {
@@ -309,6 +355,12 @@ function render() {
 }
 
 function goTo(index) {
+  settle(index);
+  (panels.get(shown[current]?.uri) ?? $('end')).scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
+// Makes this the current post without scrolling to it.
+function settle(index) {
   current = Math.max(0, Math.min(index, shown.length));
   if (held && shown[current] !== held) {
     const target = shown[current];
@@ -322,7 +374,6 @@ function goTo(index) {
     panel.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
     panel.querySelectorAll('.chip').forEach(node => node.mark());
   }
-  (visible[0] ?? $('end')).scrollIntoView({ block: 'start', behavior: 'instant' });
   updateVideo();
   if (state === 'more' && shown.length - current < 8) load();
 }
@@ -346,6 +397,7 @@ function updateVideo() {
   if (activeVideo) {
     activeVideo.pause();
     activeVideo.muted = true;
+    activeVideo.blur(); // or keys would still reach it
   }
   activeVideo = video;
   if (!video) return;
@@ -372,9 +424,10 @@ function explain(error) {
 function drawEnd() {
   const button = (textContent, method) => el('button', { textContent, onclick: () => load(method) });
   if (!settings.show.length) return $('end').replaceChildren('Add a hashtag or account above to start.');
+  if (!settings.photos && !settings.videos) return $('end').replaceChildren('Photos and videos are both turned off in Filters.');
   $('end').replaceChildren(...{
     end: [posts.length && !shown.length ? 'No posts left. Remove an exclude to see more.' : 'No more posts.'],
-    paused: ['Nothing new in the last few pages because of your excludes.', button('Keep looking', 'loadMore')],
+    paused: ['Nothing new in the last few pages because of your filters.', button('Keep looking', 'loadMore')],
     error: [lastError && explain(lastError), button('Retry', 'retry')],
   }[state] ?? ['Loading…']);
 }
@@ -398,22 +451,25 @@ $('feed').addEventListener('scroll', () => {
   scrollTimer = setTimeout(() => {
     const feed = $('feed');
     const index = Math.round(feed.scrollTop / (feed.scrollHeight / (shown.length + 1)));
-    if (index !== current) goTo(index);
+    if (index === current) return;
+    if (held) goTo(index); else settle(index); // leaving a held post removes it, which moves the others
   }, 100);
 });
 
 new ResizeObserver(() => goTo(current)).observe($('feed'));
 
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.closest('input:not([type=checkbox]), video')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || document.fullscreenElement) return;
+  if (e.target.closest('input:not([type=checkbox])')) return;
   const move = {
     ArrowRight: () => step(1), ArrowLeft: () => step(-1),
     ArrowDown: () => goTo(current + 1), ArrowUp: () => goTo(current - 1),
   }[e.key];
   if (!move) return;
   e.preventDefault();
+  e.stopPropagation(); // a video that was clicked would also change its volume or position
   move();
-});
+}, true);
 
 // ---------- Settings and filter panel ----------
 
@@ -429,6 +485,8 @@ function loadSettings() {
   return {
     show: filters(stored?.show, ['tag', 'account']),
     exclude: filters(stored?.exclude, ['tag', 'account', 'text']),
+    photos: stored?.photos !== false,
+    videos: stored?.videos !== false,
     blur: stored?.blur !== false,
     server: (typeof stored?.server === 'string' && cleanServer(stored.server)) || 'mastodon.social',
   };
@@ -451,8 +509,9 @@ function change(next, message) {
   saveSettings();
   drawPanel();
   if (message) notify(message, { undo: () => change(previous) });
-  const sameSource = JSON.stringify([previous.show, previous.server]) === JSON.stringify([next.show, next.server]);
-  if (sameSource) render(); else start();
+  else $('notice').hidden = true; // an older Undo would revert this change as well
+  const loaded = s => JSON.stringify([s.show, s.server, s.photos, s.videos]);
+  if (loaded(previous) === loaded(next)) render(); else start();
 }
 
 // These return whether the filter was added.
@@ -484,13 +543,13 @@ function removeFilter(list, filter) {
 }
 
 function drawPanel() {
-  const { show, exclude, blur, server } = settings;
+  const { show, exclude, server } = settings;
   $('filters').querySelector('summary').textContent = `Filters: ${show.length} shown, ${exclude.length} excluded`;
   if (!show.length) $('filters').open = true;
   for (const list of ['show', 'exclude']) {
     $(list).replaceChildren(...settings[list].map(f => chip(f, null, 'Remove', () => removeFilter(list, f))));
   }
-  $('blur').checked = blur;
+  for (const option of ['photos', 'videos', 'blur']) $(option).checked = settings[option];
   $('server').value = server;
 }
 
@@ -504,7 +563,9 @@ $('add').onsubmit = async e => {
   if (added && input.value === typed) input.value = '';
 };
 
-$('blur').onchange = e => change({ ...settings, blur: e.target.checked });
+for (const option of ['photos', 'videos', 'blur']) {
+  $(option).onchange = e => change({ ...settings, [option]: e.target.checked });
+}
 
 $('server').onchange = e => {
   const server = cleanServer(e.target.value);

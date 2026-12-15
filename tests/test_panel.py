@@ -209,7 +209,7 @@ def test_damaged_settings(app, server, stored):
     app.evaluate(f"s => localStorage.setItem('{KEY}', s)", stored)
     app.reload()
     assert text(app) == "Add a hashtag or account above to start."
-    assert app.evaluate("settings") == {"show": [], "exclude": [], "blur": True, "server": "mastodon.social"}
+    assert app.evaluate("settings") == {"show": [], "exclude": [], "photos": True, "videos": True, "blur": True, "server": "mastodon.social"}
 
 
 def test_blocked_storage(app, server):
@@ -326,3 +326,50 @@ def test_excluded_chip_is_marked_and_can_be_taken_back(app, server):
     app.locator("#exclude").get_by_role("button", name="Remove #fern").click()
     assert panel(app).locator(".chip.excluded").count() == 0
     assert app.evaluate("shown.length") == 5
+
+
+def kinds(app):
+    return app.evaluate("() => [...document.querySelectorAll('.post:not([hidden]) .media > *')].map(e => e.tagName)")
+
+
+def test_photo_and_video_checkboxes(app, server):
+    add_posts(server, 1)
+    add_posts(server, 1, kind="video")
+    add_posts(server, 1, kind="gifv")
+    add_posts(server, 1, kind=["image", "video"])
+    add(app, "#lichen")
+    ready(app)
+    assert kinds(app) == ["IMG", "VIDEO", "VIDEO", "IMG", "VIDEO"]
+    app.get_by_label("Videos and GIFs").uncheck()
+    ready(app)
+    assert kinds(app) == ["IMG", "IMG"]
+    app.reload()
+    ready(app)
+    assert kinds(app) == ["IMG", "IMG"]
+    app.locator("#filters summary").click()
+    assert not app.get_by_label("Videos and GIFs").is_checked() and app.get_by_label("Photos").is_checked()
+    app.get_by_label("Videos and GIFs").check()
+    app.get_by_label("Photos").uncheck()
+    ready(app)
+    assert kinds(app) == ["VIDEO", "VIDEO", "VIDEO"]
+
+
+def test_neither_photos_nor_videos(app, server):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    app.get_by_label("Videos and GIFs").uncheck()
+    ready(app)
+    before = len(server.requests)
+    app.get_by_label("Photos").uncheck()
+    expect(app.locator("#end")).to_have_text("Photos and videos are both turned off in Filters.")
+    assert len(server.requests) == before and app.locator(".post").count() == 0
+
+
+def test_undo_never_reverts_a_later_checkbox(app, server):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    add(app, "#moss", "Exclude")
+    expect(app.locator("#notice")).to_be_visible()
+    app.get_by_label("Blur sensitive media").uncheck()
+    expect(app.locator("#notice")).to_be_hidden(timeout=500)

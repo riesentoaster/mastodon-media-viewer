@@ -135,3 +135,13 @@ def test_error_kinds(app, server, how, kind):
     got = app.evaluate("""s => api(s, 'timelines/tag/x').then(() => 'ok',
         e => [e instanceof ApiError, e.kind, e.resetAt && e.resetAt.toISOString()])""", MASTODON)
     assert got == [True, kind, "2030-01-01T12:00:00.000Z" if how == 429 else None]
+
+
+def test_ids_that_are_not_numbers(app, server):
+    """Some Mastodon-compatible servers, such as Pleroma, use ids like BDU9rv5PHWE3fEKuY4."""
+    for n in range(50):
+        server.add(tags=["lichen"] if n % 2 else [], acct="ana@example.com" if n % 2 else "bo@example.com")
+    for post in server.posts:
+        post["id"] = "BDU" + post["id"]
+    open_feed(app, tags("lichen") + [account("bo@example.com")])
+    assert load_all(app) == ([p["id"] for p in server.posts], "end")

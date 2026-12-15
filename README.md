@@ -6,7 +6,7 @@ It's a plain web page with no backend, login or dependencies. Open `index.html` 
 
 ## Using it
 
-- **Filters:** add `#hashtag` or `@user@server` to Show or Exclude, or any word to Exclude. Excludes always win.
+- **Filters:** add `#hashtag` or `@user@server` to Show or Exclude, or any word to Exclude. Excludes always win. You can also turn off photos, or videos and GIFs.
 - **In a post:** × excludes an account or hashtag; clicking its name adds it to Show.
 - **Next photo, then next post:** tap the photo or press →. The left side or ← goes back.
 - **Next post:** swipe up, scroll or press ↓. Swipe down or ↑ goes back.

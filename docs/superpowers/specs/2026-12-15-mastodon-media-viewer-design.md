@@ -67,7 +67,7 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - Taps and keys move instantly, with no animation. Swipes follow the finger, using the browser's own vertical scroll snapping.
 - A post with several photos shows its position, such as "2 of 4".
 - Long post text scrolls inside its panel first.
-- Arrow keys type normally while a text field has focus. **(call)**
+- Arrow keys type normally while a text field has focus, and belong to the video in fullscreen. Otherwise they always navigate, even after clicking a video. **(call)**
 - More posts load before the user reaches the end.
 
 ### Excluding and adding from a post
@@ -87,13 +87,17 @@ Folded into one line at the top by default:
   [ #hashtag, @user@server or a word ]  [Show] [Exclude]
   Show      #lichen ×   #swissalps ×   @ana@pixelfed.social ×
   Exclude   #ai ×   @spam@example.com ×   "giveaway" ×
-  ☑ Blur sensitive media        Server [ mastodon.social ]
+  ☑ Photos   ☑ Videos and GIFs   ☑ Blur sensitive media   Server [ mastodon.social ]
 ```
 
 - One input: `#` means hashtag, `@` means account, anything else is text.
 - Text can only be excluded. Trying to show it explains why.
 - An account that can't be found gives a message and isn't added.
 - With nothing in Show, the panel is open and invites the user to add a hashtag. **(call)**
+
+### Photos and videos
+
+"Photos" and "Videos and GIFs" are both on by default. Turning one off removes that kind of media, and posts left without any. Posts with both keep the rest. Changing either restarts the feed from the newest post **(call)**. Added by the user on 2026-12-15.
 
 ### Sensitive posts
 
@@ -109,7 +113,7 @@ Folded into one line at the top by default:
 
 ## How it works
 
-Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (sources, excludes, blur, server) are stored in the browser's `localStorage`.
+Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (sources, excludes, the three checkboxes, server) are stored in the browser's `localStorage`.
 
 Everything is read from one server's public API, `mastodon.social` by default. Servers hold copies of each other's posts, so one is enough to start with.
 
@@ -137,7 +141,7 @@ Excludes can leave few usable posts in a page, so loading continues until there'
 
 ### Safety
 
-Post text arrives as HTML written by strangers. It's converted to plain text and never inserted as HTML. Links to originals open only if they are `http` or `https`.
+Post text arrives as HTML written by strangers and is never inserted as HTML. It's shown as plain text, with links and mentions rebuilt from their address if that is `http` or `https`. Links open in a new tab.
 
 ## Errors
 
