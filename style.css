@@ -1,0 +1,43 @@
+:root { color-scheme: dark; --bg: #16181a; --raised: #24282b; --text: #e8e6e1; --dim: #a0a4a7; --line: #3a3f43; --show: #8fd0a8; --exclude: #ff8a70; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--show); outline-offset: 2px; }
+p { margin: 0; }
+
+/* The browser does the swiping: full-height panels that snap into place. */
+#feed { flex: 1; min-height: 0; overflow: hidden auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+.post, #end { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.post { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px; overflow: hidden; }
+#end { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; color: var(--dim); }
+#end button, #notice button, form button { background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 14px; }
+
+.stage { position: relative; overflow: hidden; cursor: pointer; touch-action: manipulation; }
+.media, .media > * { display: block; width: 100%; height: 100%; }
+.media > * { object-fit: contain; }
+.count { position: absolute; top: 12px; right: 12px; background: #000b; border-radius: 5px; padding: 1px 9px; font-size: 13px; }
+.warning { display: none; }
+.blur .sensitive:not(.revealed) .media { filter: blur(48px); }
+.blur .sensitive:not(.revealed) .warning { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 24px; text-align: center; background: #0008; }
+
+.info { padding: 20px; overflow-y: auto; display: grid; gap: 14px; align-content: start; border-left: 1px solid var(--line); }
+.text { white-space: pre-line; overflow-wrap: anywhere; }
+.text:empty { display: none; }
+.spoiler { font-weight: 600; overflow-wrap: anywhere; }
+.meta { color: var(--dim); font-size: 13px; }
+.original { color: inherit; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; }
+.chip .name { padding: 4px 0 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip button.name:hover { color: var(--show); }
+.chip .remove { padding: 4px 12px; color: var(--dim); border-radius: 99px; }
+.chip .remove:hover { background: var(--exclude); color: #000; }
+
+#notice { position: fixed; z-index: 2; top: 52px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; box-shadow: 0 4px 20px #0008; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .post { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .info { max-height: 34dvh; padding: 12px 16px; gap: 10px; border-left: 0; border-top: 1px solid var(--line); }
+}
