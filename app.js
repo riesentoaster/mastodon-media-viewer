@@ -59,3 +59,102 @@ function isExcluded(post, excludes, server) {
       : f.type === 'account' ? fullAcct(post.account, server) === f.value
         : containsWords(text, f.value));
 }
+
+// ---------- Reading from the server ----------
+
+class ApiError extends Error {
+  constructor(kind, resetAt = null) {
+    super(kind);
+    this.kind = kind; // 'login' | 'limit' | 'network' | 'notfound' | 'http'
+    this.resetAt = resetAt;
+  }
+}
+
+async function api(server, path) {
+  let response;
+  try {
+    response = await fetch(`https://${server}/api/v1/${path}`, { signal: AbortSignal.timeout(20000) });
+    if (response.ok) return await response.json();
+  } catch {
+    throw new ApiError('network'); // unreachable, too slow, or not answering in JSON
+  }
+  if (response.status === 429) {
+    const reset = new Date(response.headers.get('X-RateLimit-Reset') ?? NaN);
+    throw new ApiError('limit', isNaN(reset) ? null : reset);
+  }
+  throw new ApiError([401, 403, 422].includes(response.status) ? 'login' : response.status === 404 ? 'notfound' : 'http');
+}
+
+const TAGS_PER_REQUEST = 5; // servers silently ignore more
+const ENOUGH_POSTS = 10;
+const MAX_ROUNDS = 5; // so broad excludes can't use up the request allowance
+
+// Merges all sources into one list, newest first. Each source is paged separately, and a post is
+// only taken once every source has been loaded at least that far back.
+function createFeed(server, show, isAllowed) {
+  const source = (filters, getPath) =>
+    ({ label: filters.map(filterLabel).join(', '), getPath, buffer: [], maxId: '', done: false, error: null });
+  const tags = show.filter(f => f.type === 'tag');
+  const sources = show.filter(f => f.type === 'account').map(f => {
+    let id;
+    return source([f], async () => {
+      id ??= (await api(server, 'accounts/lookup?acct=' + encodeURIComponent(f.value))).id;
+      return `accounts/${id}/statuses?`;
+    });
+  });
+  for (let i = 0; i < tags.length; i += TAGS_PER_REQUEST) {
+    const group = tags.slice(i, i + TAGS_PER_REQUEST);
+    const [first, ...others] = group.map(f => encodeURIComponent(f.value));
+    sources.push(source(group, async () => `timelines/tag/${first}?${others.map(t => `any[]=${t}&`).join('')}`));
+  }
+  const seen = new Set();
+
+  async function fetchPage(s) {
+    try {
+      const page = await api(server, await s.getPath() + 'only_media=true&limit=40' + (s.maxId && '&max_id=' + s.maxId));
+      if (!Array.isArray(page)) throw new ApiError('network');
+      s.buffer = page;
+      s.done = !page.length;
+      if (page.length) s.maxId = page.at(-1).id;
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      s.error = e;
+    }
+  }
+
+  async function loadMore() {
+    const posts = [], failed = [];
+    const result = (status, error = null) => ({ posts, status, error, failed });
+    let allowed = 0;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const empty = sources.filter(s => !s.done && !s.error && !s.buffer.length);
+      await Promise.all(empty.map(fetchPage));
+      const broken = empty.filter(s => s.error);
+      // These affect everything, so wait instead of skipping ahead without the source.
+      const blocked = broken.find(s => ['network', 'limit'].includes(s.error.kind));
+      if (blocked) return result('error', blocked.error);
+      failed.push(...broken.map(s => ({ label: s.label, error: s.error })));
+      if (sources.length && sources.every(s => s.error)) return result('error', sources[0].error);
+
+      const live = sources.filter(s => !s.done && !s.error);
+      if (!live.length) return result('end');
+      while (live.every(s => s.buffer.length)) {
+        const newest = live.reduce((a, b) => (BigInt(b.buffer[0].id) > BigInt(a.buffer[0].id) ? b : a));
+        const post = newest.buffer.shift();
+        post.media_attachments = post.media_attachments.filter(m => ['image', 'gifv', 'video'].includes(m.type));
+        if (seen.has(post.uri) || !post.media_attachments.length) continue;
+        seen.add(post.uri);
+        posts.push(post);
+        if (isAllowed(post)) allowed++;
+      }
+      if (allowed >= ENOUGH_POSTS) return result('more');
+    }
+    return result(allowed ? 'more' : 'paused');
+  }
+
+  function retry() {
+    sources.forEach(s => { s.error = null; });
+    return loadMore();
+  }
+  return { loadMore, retry };
+}
