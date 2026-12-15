@@ -7,7 +7,22 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<p id="notice" role="status" hidden></p>
+<details id="filters">
+  <summary></summary>
+  <form id="add">
+    <input name="filter" aria-label="Hashtag, account or word" placeholder="#hashtag, @user@server or a word"
+      autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button value="show">Show</button>
+    <button value="exclude">Exclude</button>
+  </form>
+  <div class="row"><span>Show</span><span id="show" class="chips"></span></div>
+  <div class="row"><span>Exclude</span><span id="exclude" class="chips"></span></div>
+  <div class="row options">
+    <label><input type="checkbox" id="blur"> Blur sensitive media</label>
+    <label>Server <input id="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  </div>
+</details>
+<div class="below-panel"><div id="notice" role="status" hidden></div></div>
 <main id="feed"><section id="end"></section></main>
 <script src="app.js"></script>
 </body>

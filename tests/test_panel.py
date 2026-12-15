@@ -1,0 +1,230 @@
+import json
+
+import pytest
+from playwright.sync_api import expect
+
+from test_viewer import add_posts, panel, ready, tap, text
+
+KEY = "mastodon-media-viewer"
+
+
+def saved(app):
+    return json.loads(app.evaluate(f"localStorage.getItem('{KEY}')"))
+
+
+def labels(app, which):
+    return app.locator(f"#{which} .name").all_text_contents()
+
+
+def add(app, value, button="Show"):
+    if not app.evaluate("document.getElementById('filters').open"):
+        app.locator("#filters summary").click()
+    app.get_by_label("Hashtag, account or word").fill(value)
+    app.get_by_role("button", name=button, exact=True).click()
+
+
+def field(app):
+    return app.get_by_label("Hashtag, account or word")
+
+
+def test_first_visit(app, server):
+    expect(app.locator("#filters")).to_have_attribute("open", "")
+    assert text(app) == "Add a hashtag or account above to start."
+    expect(app.locator("#filters summary")).to_have_text("Filters: 0 shown, 0 excluded")
+    assert server.requests == []
+
+
+def test_add_hashtag_and_reload(app, server):
+    add_posts(server, 2)
+    field(app).fill("#Lichen")
+    app.keyboard.press("Enter")
+    ready(app)
+    assert text(app) == "post 0" and field(app).input_value() == ""
+    app.reload()
+    ready(app)
+    assert text(app) == "post 0" and labels(app, "show") == ["#lichen"]
+    expect(app.locator("#filters")).not_to_have_attribute("open", "")
+
+
+def test_exclude_from_post_and_undo(app, server):
+    add_posts(server, 1)
+    add_posts(server, 1, tags=["lichen", "moss"])
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    app.keyboard.press("Escape")
+    app.evaluate("document.activeElement.blur()")
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 1"
+    panel(app).get_by_role("button", name="Exclude #moss").click()
+    assert text(app) == "post 2"
+    expect(app.locator("#filters summary")).to_have_text("Filters: 1 shown, 1 excluded")
+    expect(app.locator("#notice")).to_contain_text("Excluded #moss")
+    app.locator("#notice").get_by_role("button", name="Undo").click()
+    assert text(app) == "post 2" and app.evaluate("shown.length") == 3
+    assert saved(app)["exclude"] == []
+    app.keyboard.press("ArrowUp")
+    panel(app).get_by_role("button", name="Exclude #moss").click()
+    app.reload()
+    ready(app)
+    assert app.evaluate("shown.length") == 2 and labels(app, "exclude") == ["#moss"]
+
+
+def test_remove_filters(app, server):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    add(app, "@spam@x.example", "Exclude")
+    assert labels(app, "exclude") == ["@spam@x.example"]
+    app.get_by_role("button", name="Remove @spam@x.example").click()
+    assert labels(app, "exclude") == []
+    app.get_by_role("button", name="Remove #lichen").click()
+    assert text(app) == "Add a hashtag or account above to start."
+
+
+def test_add_from_post(app, server):
+    add_posts(server, 1, tags=["moss"])
+    add_posts(server, 1, tags=["lichen", "moss"])
+    add(app, "#lichen")
+    ready(app)
+    assert text(app) == "post 1"
+    panel(app).get_by_role("button", name="#moss", exact=True).click()
+    ready(app, 1)
+    assert labels(app, "show") == ["#lichen", "#moss"] and text(app) == "post 0"
+
+
+def test_exclude_wins_over_show(app, server):
+    add_posts(server, 1, tags=["lichen", "moss"])
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    add(app, "#moss")
+    add(app, "#moss", "Exclude")
+    ready(app)
+    assert labels(app, "show") == ["#lichen", "#moss"]
+    assert text(app) == "post 1" and app.evaluate("shown.length") == 1
+
+
+def test_show_removes_matching_exclude(app, server):
+    add(app, "#zurich", "Exclude")
+    add(app, "#Zürich")
+    assert labels(app, "exclude") == [] and labels(app, "show") == ["#zürich"]
+
+
+@pytest.mark.parametrize("value,button,message", [
+    ("cat", "Show", "Text can only be excluded. Mastodon can't search text without a login."),
+    ("#two words", "Exclude", "Use #hashtag, @user@server or a word."),
+    ("", "Show", "Use #hashtag, @user@server or a word."),
+    ("#LICHEN", "Show", "#lichen is already in the list."),
+    ("@gone@x.example", "Show", "mastodon.social doesn't know @gone@x.example."),
+])
+def test_messages(app, server, value, button, message):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    add(app, value, button)
+    expect(app.locator("#notice")).to_have_text(message)
+    assert field(app).input_value() == value
+    assert labels(app, "show") == ["#lichen"] and labels(app, "exclude") == []
+
+
+def test_account_lookup_failure_is_explained(app, server):
+    server.fail = {"lookup": "abort"}
+    add(app, "@ana@example.com")
+    expect(app.locator("#notice")).to_have_text("Couldn't reach mastodon.social, or it isn't a Mastodon server.")
+    assert labels(app, "show") == []
+
+
+def test_add_account(app, server):
+    add_posts(server, 2, tags=[], acct="Ana@Example.com")
+    add(app, "@ana@example.com")
+    ready(app)
+    assert text(app) == "post 0" and labels(app, "show") == ["@ana@example.com"]
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("https://Mas.to/explore", "mas.to"), (" mas.to ", "mas.to"), ("localhost:3000", "localhost:3000"),
+    ("", None), ("two words", None), ("@ana@mas.to", None), ("mastodon", None),
+])
+def test_clean_server(app, raw, want):
+    assert app.evaluate("s => cleanServer(s)", raw) == want
+
+
+def test_server_change(app, server):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    box = app.get_by_label("Server")
+    box.fill("not a server")
+    box.press("Enter")
+    expect(app.locator("#notice")).to_have_text("That doesn't look like a server name.")
+    assert saved(app)["server"] == "mastodon.social"
+    box.fill("https://Mas.to/explore")
+    box.press("Enter")
+    app.wait_for_function("settings.server === 'mas.to'")
+    ready(app)
+    assert saved(app)["server"] == "mas.to" and box.input_value() == "mas.to"
+    assert server.requests[-1].startswith("https://mas.to/api/v1/timelines/tag/lichen")
+
+
+def test_not_a_mastodon_server(app, server):
+    server.fail = {"mas.to": "html"}
+    add(app, "#lichen")
+    app.get_by_label("Server").fill("mas.to")
+    app.get_by_label("Server").press("Enter")
+    expect(app.locator("#end")).to_contain_text("Couldn't reach mas.to, or it isn't a Mastodon server.")
+
+
+def test_blur_checkbox(app, server):
+    add_posts(server, 1)
+    add_posts(server, 1, sensitive=True)
+    add(app, "#lichen")
+    ready(app)
+    app.evaluate("goTo(1)")
+    blurred = "() => getComputedStyle(document.querySelector('.sensitive .media')).filter !== 'none'"
+    assert app.evaluate(blurred)
+    app.get_by_label("Blur sensitive media").uncheck()
+    assert not app.evaluate(blurred) and text(app) == "post 1"
+    app.reload()
+    ready(app)
+    assert not app.evaluate(blurred)
+    assert not app.evaluate("document.getElementById('blur').checked")
+
+
+def test_filters_changed_while_loading(app, server):
+    add_posts(server, 1, tags=["slow"])
+    add_posts(server, 1, tags=["lichen"])
+    server.hold("/tag/slow")
+    add(app, "#slow")
+    app.get_by_role("button", name="Remove #slow").click()
+    add(app, "#lichen")
+    ready(app)
+    server.release()
+    app.wait_for_timeout(200)
+    assert app.evaluate("posts.length") == 1 and text(app) == "post 1"
+
+
+@pytest.mark.parametrize("stored", [
+    "{", "null", '{"show": 5}', '{"show": [{"type": "x"}]}', '{"show": [null], "exclude": [{"type": "tag"}], "server": 3}',
+])
+def test_damaged_settings(app, server, stored):
+    app.evaluate(f"s => localStorage.setItem('{KEY}', s)", stored)
+    app.reload()
+    assert text(app) == "Add a hashtag or account above to start."
+    assert app.evaluate("settings") == {"show": [], "exclude": [], "blur": True, "server": "mastodon.social"}
+
+
+def test_blocked_storage(app, server):
+    app.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } })")
+    app.reload()
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    assert text(app) == "post 0"
+
+
+def test_tapping_the_photo_works_with_panel_open(app, server):
+    add_posts(server, 2)
+    add(app, "#lichen")
+    ready(app)
+    tap(app)
+    assert text(app) == "post 1"

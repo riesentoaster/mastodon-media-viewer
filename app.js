@@ -163,7 +163,7 @@ function createFeed(server, show, isAllowed) {
 
 const $ = id => document.getElementById(id);
 
-let settings = { show: [], exclude: [], blur: true, server: 'mastodon.social' };
+let settings; // {show: filter[], exclude: filter[], blur, server}; only change() may replace it
 
 let activeFeed;
 let posts = []; // everything loaded, including excluded posts
@@ -193,9 +193,6 @@ function chip(filter, onName, removeLabel, onRemove) {
 function postChip(filter) {
   return chip(filter, () => showFilter(filter), 'Exclude', () => excludeFilter(filter));
 }
-
-function showFilter() {}
-function excludeFilter() {}
 
 function mediaElement(m) {
   const src = m.url || m.remote_url || m.preview_url;
@@ -269,7 +266,7 @@ async function load(method = 'loadMore') {
     panels.set(post.uri, createPanel(post));
     $('end').before(panels.get(post.uri));
   }
-  if (result.failed.length) notify(`Couldn't load ${result.failed.map(f => f.label).join(', ')}.`);
+  if (result.failed.length) notify(`Couldn't load ${result.failed.map(f => f.label).join(', ')}.`, { keep: true });
   const position = current;
   applyExcludes();
   goTo(position);
@@ -305,24 +302,35 @@ function step(direction) {
   if (!post || !panels.get(post.uri).turn(direction)) goTo(current + direction);
 }
 
-function drawEnd() {
+function explain(error) {
   const { server } = settings;
-  const errors = {
+  return {
     login: `${server} needs a login to read this. Choose another server in Filters.`,
-    limit: `${server} is limiting requests ${lastError?.resetAt ? `until ${lastError.resetAt.toLocaleTimeString([], { timeStyle: 'short' })}` : 'for now'}.`,
+    limit: `${server} is limiting requests ${error.resetAt ? `until ${error.resetAt.toLocaleTimeString([], { timeStyle: 'short' })}` : 'for now'}.`,
     network: `Couldn't reach ${server}, or it isn't a Mastodon server.`,
-  };
+  }[error.kind] ?? `${server} couldn't answer this request.`;
+}
+
+function drawEnd() {
   const button = (textContent, method) => el('button', { textContent, onclick: () => load(method) });
+  if (!settings.show.length) return $('end').replaceChildren('Add a hashtag or account above to start.');
   $('end').replaceChildren(...{
     end: [posts.length && !shown.length ? 'No posts left. Remove an exclude to see more.' : 'No more posts.'],
     paused: ['Nothing new in the last few pages because of your excludes.', button('Keep looking', 'loadMore')],
-    error: [errors[lastError?.kind] ?? `${server} couldn't answer this request.`, button('Retry', 'retry')],
+    error: [lastError && explain(lastError), button('Retry', 'retry')],
   }[state] ?? ['Loading…']);
 }
 
-function notify(message) {
-  $('notice').textContent = message;
+// Goes away by itself, unless it's something the user shouldn't miss.
+let noticeTimer;
+function notify(message, { undo, keep } = {}) {
+  clearTimeout(noticeTimer);
+  const hide = () => { $('notice').hidden = true; };
+  $('notice').replaceChildren(el('span', { textContent: message }),
+    ...(undo ? [el('button', { textContent: 'Undo', onclick: () => { hide(); undo(); } })] : []),
+    ...(keep ? [el('button', { textContent: 'OK', onclick: hide })] : []));
   $('notice').hidden = false;
+  if (!keep) noticeTimer = setTimeout(hide, 8000);
 }
 
 // After a swipe, find out which panel it ended on.
@@ -339,7 +347,7 @@ $('feed').addEventListener('scroll', () => {
 new ResizeObserver(() => goTo(current)).observe($('feed'));
 
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.closest('input, video')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.closest('input:not([type=checkbox]), video')) return;
   const move = {
     ArrowRight: () => step(1), ArrowLeft: () => step(-1),
     ArrowDown: () => goTo(current + 1), ArrowUp: () => goTo(current - 1),
@@ -348,3 +356,105 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   move();
 });
+
+// ---------- Settings and filter panel ----------
+
+const STORAGE_KEY = 'mastodon-media-viewer';
+
+function loadSettings() {
+  let stored;
+  try {
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch { /* blocked or damaged: use the defaults */ }
+  const filters = (list, types) =>
+    (Array.isArray(list) ? list : []).filter(f => types.includes(f?.type) && typeof f.value === 'string' && f.value);
+  return {
+    show: filters(stored?.show, ['tag', 'account']),
+    exclude: filters(stored?.exclude, ['tag', 'account', 'text']),
+    blur: stored?.blur !== false,
+    server: (typeof stored?.server === 'string' && cleanServer(stored.server)) || 'mastodon.social',
+  };
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch { /* blocked: settings last until the page is closed */ }
+}
+
+function cleanServer(input) {
+  const server = input.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return /^(localhost|[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+)(:\d+)?$/u.test(server) ? server : null;
+}
+
+function change(next, message) {
+  const previous = settings;
+  settings = next;
+  saveSettings();
+  drawPanel();
+  if (message) notify(message, { undo: () => change(previous) });
+  const sameSource = JSON.stringify([previous.show, previous.server]) === JSON.stringify([next.show, next.server]);
+  if (sameSource) render(); else start();
+}
+
+// These return whether the filter was added.
+async function showFilter(filter) {
+  const label = filterLabel(filter);
+  if (filter.type === 'text') return notify("Text can only be excluded. Mastodon can't search text without a login."), false;
+  if (settings.show.some(f => sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  if (filter.type === 'account') {
+    try {
+      await api(settings.server, 'accounts/lookup?acct=' + encodeURIComponent(filter.value));
+    } catch (e) {
+      return notify(e.kind === 'notfound' ? `${settings.server} doesn't know ${label}.` : explain(e)), false;
+    }
+  }
+  const exclude = settings.exclude.filter(f => !sameFilter(f, filter)); // or adding it would do nothing visible
+  change({ ...settings, show: [...settings.show, filter], exclude }, `Showing ${label}`);
+  return true;
+}
+
+function excludeFilter(filter) {
+  const label = filterLabel(filter);
+  if (settings.exclude.some(f => sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  change({ ...settings, exclude: [...settings.exclude, filter] }, `Excluded ${label}`);
+  return true;
+}
+
+function removeFilter(list, filter) {
+  change({ ...settings, [list]: settings[list].filter(f => !sameFilter(f, filter)) }, `Removed ${filterLabel(filter)}`);
+}
+
+function drawPanel() {
+  const { show, exclude, blur, server } = settings;
+  $('filters').querySelector('summary').textContent = `Filters: ${show.length} shown, ${exclude.length} excluded`;
+  if (!show.length) $('filters').open = true;
+  for (const list of ['show', 'exclude']) {
+    $(list).replaceChildren(...settings[list].map(f => chip(f, null, 'Remove', () => removeFilter(list, f))));
+  }
+  $('blur').checked = blur;
+  $('server').value = server;
+}
+
+$('add').onsubmit = async e => {
+  e.preventDefault();
+  const input = e.target.elements.filter;
+  const filter = parseFilter(input.value, settings.server);
+  if (!filter) return notify('Use #hashtag, @user@server or a word.');
+  const typed = input.value;
+  const added = await (e.submitter?.value === 'exclude' ? excludeFilter(filter) : showFilter(filter));
+  if (added && input.value === typed) input.value = '';
+};
+
+$('blur').onchange = e => change({ ...settings, blur: e.target.checked });
+
+$('server').onchange = e => {
+  const server = cleanServer(e.target.value);
+  if (!server) return notify("That doesn't look like a server name.");
+  if (server === settings.server) return drawPanel();
+  change({ ...settings, server }, `Now reading from ${server}`);
+};
+
+settings = loadSettings();
+drawPanel();
+start();
