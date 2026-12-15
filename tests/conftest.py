@@ -1,4 +1,5 @@
 """A fake Mastodon server, and a browser page with the viewer opened from disk."""
+import base64
 import json
 import shutil
 from datetime import datetime, timedelta, timezone
@@ -35,9 +36,10 @@ class FakeServer:
             "account": account, "content": text, "spoiler_text": "", "sensitive": False, "reblog": None,
             "tags": [{"name": t} for t in tags],
             "media_attachments": [
-                {"id": f"{n}-{i}", "type": kind, "description": description, "meta": {},
-                 "url": f"https://media.test/{n}-{i}.svg", "preview_url": f"https://media.test/{n}-{i}.svg"}
-                for i in range(media)],
+                {"id": f"{n}-{i}", "type": k, "description": description, "meta": {},
+                 "url": f"https://media.test/{n}-{i}.{'svg' if k == 'image' else 'webm'}",
+                 "preview_url": f"https://media.test/{n}-{i}.svg"}
+                for i, k in enumerate([kind] * media if isinstance(kind, str) else kind)],
             **overrides,
         }
         self.posts.append(post)
@@ -103,12 +105,32 @@ def browser():
         browser.close()
 
 
+@pytest.fixture(scope="session")
+def clip(browser):
+    """A few seconds of real, playable video, recorded from a canvas."""
+    page = browser.new_page()
+    data = page.evaluate("""async () => {
+        const canvas = document.createElement('canvas'), draw = canvas.getContext('2d'), chunks = [];
+        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm' });
+        recorder.ondataavailable = e => chunks.push(e.data);
+        const timer = setInterval(() => { draw.fillStyle = `hsl(${performance.now() / 5} 80% 50%)`; draw.fillRect(0, 0, 300, 150); }, 40);
+        recorder.start();
+        await new Promise(r => setTimeout(r, 4000));
+        await new Promise(r => { recorder.onstop = r; recorder.stop(); });
+        clearInterval(timer);
+        return btoa(String.fromCharCode(...new Uint8Array(await new Blob(chunks).arrayBuffer())));
+    }""")
+    page.close()
+    return base64.b64decode(data)
+
+
 @pytest.fixture
-def app(browser, server):
+def app(browser, server, clip):
     context = browser.new_context(viewport={"width": 1200, "height": 800})
     context.set_default_timeout(5000)
     context.route("https://**", lambda route: route.abort())
     context.route("https://media.test/**", lambda route: route.fulfill(content_type="image/svg+xml", body=SVG))
+    context.route("https://media.test/*.webm", lambda route: route.fulfill(content_type="video/webm", body=clip))
     context.route("https://*/api/v1/**", server.handle)
     page = context.new_page()
     errors = []

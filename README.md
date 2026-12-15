@@ -10,6 +10,7 @@ It's a plain web page with no backend, login or dependencies. Open `index.html` 
 - **In a post:** × excludes an account or hashtag; clicking its name adds it to Show.
 - **Next photo, then next post:** tap the photo or press →. The left side or ← goes back.
 - **Next post:** swipe up, scroll or press ↓. Swipe down or ↑ goes back.
+- **Video** plays by itself while it's on screen, without sound until you unmute it.
 
 Filters are saved in your browser only.
 

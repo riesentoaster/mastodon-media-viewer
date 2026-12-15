@@ -198,7 +198,7 @@ function mediaElement(m) {
   const src = m.url || m.remote_url || m.preview_url;
   const alt = m.description || '';
   if (m.type === 'image') return el('img', { loading: 'lazy', src, alt, title: alt, draggable: false });
-  return el('video', { preload: 'none', src, poster: m.preview_url || '', controls: true, playsInline: true, loop: m.type === 'gifv', title: alt });
+  return el('video', { preload: 'none', src, poster: m.preview_url || '', controls: true, muted: true, playsInline: true, loop: m.type === 'gifv', title: alt });
 }
 
 function createPanel(post) {
@@ -222,7 +222,7 @@ function createPanel(post) {
   let photo = 0;
   const showPhoto = i => {
     photo = i;
-    media.forEach((m, n) => { m.hidden = n !== i; if (n !== i) m.pause?.(); });
+    media.forEach((m, n) => { m.hidden = n !== i; });
     count.textContent = `${i + 1} of ${media.length}`;
   };
   showPhoto(0);
@@ -294,13 +294,32 @@ function goTo(index) {
   const visible = [...shown.slice(current, current + 3).map(post => panels.get(post.uri))];
   for (const panel of visible) panel.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
   (visible[0] ?? $('end')).scrollIntoView({ block: 'start', behavior: 'instant' });
+  updateVideo();
   if (state === 'more' && shown.length - current < 8) load();
 }
 
 function step(direction) {
   const post = shown[current];
-  if (!post || !panels.get(post.uri).turn(direction)) goTo(current + direction);
+  if (post && panels.get(post.uri).turn(direction)) updateVideo();
+  else goTo(current + direction);
 }
+
+// Plays the video on screen, and pauses and mutes the one that just left it. A video that stays
+// on screen is left alone, so the user's own pause and sound settings hold.
+let activeVideo = null;
+function updateVideo() {
+  const panel = document.hidden || !shown[current] ? null : panels.get(shown[current].uri);
+  const blurred = panel?.matches('body.blur .sensitive:not(.revealed)');
+  const video = (!blurred && panel?.querySelector('video:not([hidden])')) || null;
+  if (video === activeVideo) return;
+  if (activeVideo) {
+    activeVideo.pause();
+    activeVideo.muted = true;
+  }
+  activeVideo = video;
+  video?.play().catch(() => {}); // the browser may refuse, for example in battery saver; the controls still work
+}
+document.addEventListener('visibilitychange', updateVideo);
 
 function explain(error) {
   const { server } = settings;
