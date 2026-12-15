@@ -158,5 +158,3 @@ Post text arrives as HTML written by strangers. It's converted to plain text and
 - Colours, type and spacing. The mockup's dark look is a starting point, not a decision.
 - Code structure within the three files, and how to test. Filter matching, input parsing and merging hold the real logic and need automated tests.
 - Hosting isn't part of this work. The files should run unchanged on GitHub Pages.
-
-`mockups/viewer-v2.html` shows the agreed behaviour (with speed set to Instant). It's throwaway code, to be deleted once the real page works.
