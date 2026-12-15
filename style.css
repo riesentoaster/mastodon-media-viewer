@@ -34,6 +34,7 @@ p { margin: 0; }
 .chip .name { padding: 4px 0 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button.name:hover { color: var(--show); }
 .chip .remove { padding: 4px 12px; color: var(--dim); border-radius: 99px; }
+.chip.excluded { border-color: var(--exclude); color: var(--exclude); }
 .chip .remove:hover { background: var(--exclude); color: #000; }
 
 /* Messages sit in the top bar, at most two lines high, so they never cover the media. */

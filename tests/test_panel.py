@@ -57,13 +57,12 @@ def test_exclude_from_post_and_undo(app, server):
     app.keyboard.press("ArrowDown")
     assert text(app) == "post 1"
     panel(app).get_by_role("button", name="Exclude #moss").click()
-    assert text(app) == "post 2"
+    assert text(app) == "post 1"
     expect(app.locator("#filters summary")).to_have_text("Filters: 1 shown, 1 excluded")
     expect(app.locator("#notice")).to_contain_text("Excluded #moss")
     app.locator("#notice").get_by_role("button", name="Undo").click()
-    assert text(app) == "post 2" and app.evaluate("shown.length") == 3
+    assert text(app) == "post 1" and app.evaluate("shown.length") == 3
     assert saved(app)["exclude"] == []
-    app.keyboard.press("ArrowUp")
     panel(app).get_by_role("button", name="Exclude #moss").click()
     app.reload()
     ready(app)
@@ -259,3 +258,71 @@ def test_notice_goes_away_quickly(app, server):
     expect(app.locator("#notice")).to_be_visible()
     app.wait_for_timeout(1500)
     expect(app.locator("#notice")).to_be_hidden(timeout=1)
+
+
+def open_middle_post(app, server):
+    """Three posts with #moss and #fern, plus one before and after; the second #moss post is on screen."""
+    add_posts(server, 1)
+    add_posts(server, 3, tags=["lichen", "moss", "fern"])
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    app.evaluate("goTo(2)")
+    assert text(app) == "post 2"
+
+
+def press(app, name):
+    panel(app).get_by_role("button", name=name, exact=True).click()
+
+
+def test_post_stays_while_excluding_several_of_its_hashtags(app, server):
+    open_middle_post(app, server)
+    press(app, "Exclude #moss")
+    press(app, "Exclude #fern")
+    press(app, "Exclude @ana@example.com")
+    assert text(app) == "post 2"
+    assert labels(app, "exclude") == ["#moss", "#fern", "@ana@example.com"]
+
+
+def test_other_matching_posts_go_at_once_and_this_one_when_leaving(app, server):
+    open_middle_post(app, server)
+    press(app, "Exclude #moss")
+    assert app.locator(".post:visible .text").all_text_contents() == ["post 0", "post 2", "post 4"]
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 4"
+    app.keyboard.press("ArrowUp")
+    assert text(app) == "post 0"
+    assert app.evaluate("[current, shown.length]") == [0, 2]
+
+
+def test_swiping_away_from_an_excluded_post(app, server):
+    open_middle_post(app, server)
+    press(app, "Exclude #moss")
+    app.mouse.move(300, 600)
+    app.mouse.wheel(0, 400)
+    app.wait_for_function("shown.length === 2")
+    assert text(app) == "post 4" and app.evaluate("current") == 1
+
+
+def test_leaving_the_only_post_after_excluding_it(app, server):
+    add_posts(server, 1)
+    add(app, "#lichen")
+    ready(app)
+    press(app, "Exclude #lichen")
+    app.keyboard.press("ArrowUp")
+    assert text(app) == "post 0"
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "No posts left. Remove an exclude to see more."
+
+
+def test_excluded_chip_is_marked_and_can_be_taken_back(app, server):
+    open_middle_post(app, server)
+    press(app, "Exclude #moss")
+    press(app, "Exclude #fern")
+    assert panel(app).locator(".chip.excluded .name").all_text_contents() == ["#moss", "#fern"]
+    press(app, "Stop excluding #moss")
+    assert labels(app, "exclude") == ["#fern"] and text(app) == "post 2"
+    assert panel(app).locator(".chip.excluded .name").all_text_contents() == ["#fern"]
+    app.locator("#exclude").get_by_role("button", name="Remove #fern").click()
+    assert panel(app).locator(".chip.excluded").count() == 0
+    assert app.evaluate("shown.length") == 5

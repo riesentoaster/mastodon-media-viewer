@@ -170,6 +170,7 @@ let posts = []; // everything loaded, including excluded posts
 let shown = []; // the posts that aren't excluded
 let current = 0; // index in shown; shown.length means the end panel
 let lastSeen = null; // the post to return to when excludes change
+let held = null; // the post that stays on screen although it was just excluded, until the user moves on
 let state = ''; // 'loading', or the status of the last load
 let lastError = null;
 const panels = new Map(); // post uri -> panel
@@ -191,7 +192,18 @@ function chip(filter, onName, removeLabel, onRemove) {
 }
 
 function postChip(filter) {
-  return chip(filter, () => showFilter(filter), 'Exclude', () => excludeFilter(filter));
+  const node = chip(filter, () => showFilter(filter), 'Exclude', () => {
+    if (node.classList.contains('excluded')) return removeFilter('exclude', filter);
+    held = shown[current]; // so more can be excluded from the same post
+    excludeFilter(filter);
+  });
+  node.mark = () => {
+    const excluded = settings.exclude.some(f => sameFilter(f, filter));
+    const button = node.querySelector('.remove');
+    node.classList.toggle('excluded', excluded);
+    button.title = button.ariaLabel = `${excluded ? 'Stop excluding' : 'Exclude'} ${filterLabel(filter)}`;
+  };
+  return node;
 }
 
 function mediaElement(m) {
@@ -245,6 +257,7 @@ function start() {
   activeFeed = createFeed(settings.server, settings.show, post => !isExcluded(post, settings.exclude, settings.server));
   posts = [];
   lastSeen = null;
+  held = null;
   state = '';
   panels.clear();
   $('feed').replaceChildren($('end'));
@@ -273,7 +286,7 @@ async function load(method = 'loadMore') {
 }
 
 function applyExcludes() {
-  shown = posts.filter(post => !isExcluded(post, settings.exclude, settings.server));
+  shown = posts.filter(post => post === held || !isExcluded(post, settings.exclude, settings.server));
   const allowed = new Set(shown);
   for (const post of posts) panels.get(post.uri).hidden = !allowed.has(post);
   document.body.classList.toggle('blur', settings.blur);
@@ -290,9 +303,18 @@ function render() {
 
 function goTo(index) {
   current = Math.max(0, Math.min(index, shown.length));
+  if (held && shown[current] !== held) {
+    const target = shown[current];
+    held = null;
+    applyExcludes();
+    current = target ? shown.indexOf(target) : shown.length;
+  }
   lastSeen = shown[current] ?? lastSeen;
   const visible = [...shown.slice(current, current + 3).map(post => panels.get(post.uri))];
-  for (const panel of visible) panel.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
+  for (const panel of visible) {
+    panel.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
+    panel.querySelectorAll('.chip').forEach(node => node.mark());
+  }
   (visible[0] ?? $('end')).scrollIntoView({ block: 'start', behavior: 'instant' });
   updateVideo();
   if (state === 'more' && shown.length - current < 8) load();
