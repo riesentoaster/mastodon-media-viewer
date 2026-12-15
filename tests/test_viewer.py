@@ -2,9 +2,9 @@ import pytest
 from playwright.sync_api import expect
 
 
-def start(app, show=(("tag", "lichen"),), **settings):
+def start(app, show=(("tag", "lichen"),), exclude=(), **settings):
     show = [{"type": t, "value": v} for t, v in show]
-    app.evaluate("s => { Object.assign(settings, s); start(); }", {"show": show, **settings})
+    app.evaluate("([lists, s]) => { Object.assign(tab(), lists); Object.assign(settings, s); start(); }", [{"show": show, "exclude": list(exclude)}, settings])
 
 
 def add_posts(server, n, **kw):
@@ -41,7 +41,7 @@ def tap(app, x=0.6):
 
 
 def exclude(app, kind, value):
-    app.evaluate("f => { settings.exclude = [...settings.exclude, f]; render(); }", {"type": kind, "value": value})
+    app.evaluate("f => { tab().exclude.push(f); render(); }", {"type": kind, "value": value})
 
 
 def test_tap_goes_through_photos_then_posts(app, server):
@@ -144,7 +144,7 @@ def test_exclude_everything_and_bring_it_back(app, server):
     app.keyboard.press("ArrowDown")
     exclude(app, "tag", "lichen")
     assert text(app) == "No posts left. Change your filters to see more."
-    app.evaluate("() => { settings.exclude = []; render(); }")
+    app.evaluate("() => { tab().exclude = []; render(); }")
     assert text(app) == "post 1"
 
 

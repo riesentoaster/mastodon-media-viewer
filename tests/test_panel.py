@@ -68,7 +68,7 @@ def test_exclude_from_post_and_undo(app, server):
     expect(app.locator("#notice")).to_contain_text("Excluded #moss")
     app.locator("#notice").get_by_role("button", name="Undo").click()
     assert text(app) == "post 1" and app.evaluate("shown.length") == 3
-    assert saved(app)["exclude"] == []
+    assert saved(app)["tabs"][0]["exclude"] == []
     panel(app).get_by_role("button", name="Exclude #moss").click()
     reload(app)
     ready(app)
@@ -212,12 +212,13 @@ def test_filters_changed_while_loading(app, server):
 @pytest.mark.parametrize("stored", [
     "{", "null", '{"show": 5}', '{"show": [{"type": "x"}]}', '{"show": [null], "exclude": [{"type": "tag"}], "server": 3}',
     '{"show": [{"type": "all", "value": "oops"}], "exclude": [{"type": "all", "value": "# #"}]}',
+    '{"tabs": [], "active": 3}', '{"tabs": [null], "active": "x"}', '{"tabs": [{"id": 7, "show": [{"type": "text", "value": "a"}]}]}',
 ])
 def test_damaged_settings(app, server, stored):
     app.evaluate(f"s => localStorage.setItem('{KEY}', s)", stored)
     app.reload()
     assert text(app) == "Add a hashtag or account above to start."
-    assert app.evaluate("settings") == {"show": [], "exclude": [], "photos": True, "videos": True, "blur": True, "skipSeen": True, "server": "mastodon.social"}
+    assert app.evaluate("settings") == {"tabs": [{"id": "", "show": [], "exclude": []}], "active": "", "photos": True, "videos": True, "blur": True, "skipSeen": True, "server": "mastodon.social"}
 
 
 def test_blocked_storage(app, server):
@@ -462,7 +463,7 @@ SEEN = list(range(0, 21, 2))  # the #lichen posts up to number 20
 def test_adding_to_show_keeps_the_place(app, server, value):
     mixed_feed(app, server)
     add(app, value)
-    app.wait_for_function("settings.show.length === 2 && shown.length > 11 && state !== 'loading'")
+    app.wait_for_function("tab().show.length === 2 && shown.length > 11 && state !== 'loading'")
     assert text(app) == "post 20"
     assert feed_texts(app) == SEEN + list(range(21, 60))
     app.evaluate("document.activeElement.blur()")
@@ -565,7 +566,7 @@ def test_editing_a_filter_in_show(app, server):
     assert text(app) == "post 5" and feed_texts(app) == [1, 3, 5] + list(range(7, 40, 2))
     assert field(app).input_value() == ""
     edit(app, "#lichen #macro", "#lichen")
-    app.wait_for_function("settings.show[0].value === 'lichen'")
+    app.wait_for_function("tab().show[0].value === 'lichen'")
     assert text(app) == "post 5"
     app.locator("#notice").get_by_role("button", name="Undo").click()
     assert labels(app, "show") == ["#lichen #macro", "#fern"]

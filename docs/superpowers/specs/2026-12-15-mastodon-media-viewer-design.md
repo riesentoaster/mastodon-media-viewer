@@ -78,6 +78,23 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - Adding to or removing from Show keeps the current post and the ones before it, and loads what comes after with the new filters. Newer posts from an added source appear after a reload. If the current post's own source is removed, it moves to the next post. On the first post, the feed starts from the newest post instead. Past the last one, it starts with the newest post that hasn't been seen. Changed by the user on 2026-12-15.
 - After either action, a message in the top bar offers Undo for 3 seconds. Messages never cover the media.
 
+### Tabs
+
+Added by the user on 2026-12-16. Each tab is a saved search, on the same line as Filters:
+
+```
+[#lichen, #moss ×] [#zürich] [@ana] [+]      ▸ Filters: 2 shown, 3 excluded
+```
+
+- Each tab has its own Show and Exclude lists. The user chose separate excludes over shared ones, so that something can be hidden in one tab and kept in another. The checkboxes and the server are shared.
+- A tab is named after what it shows. There are no custom names, no reordering and no per-tab settings.
+- + adds an empty tab and opens the filter panel. × on the open tab closes it, with Undo. The last tab can't be closed.
+- Switching keeps the place in each tab until the page is closed, and requests nothing again. A tab loads when it's first opened. After a reload, the tab that was open last is shown.
+- Seen posts are kept per tab. If they were shared, posts excluded in one tab would count as seen and go missing from another. So a post that two tabs show can appear once in each. **(call)**
+- On narrow screens the tabs scroll sideways and the Filters line leaves out the numbers. **(call)**
+
+Approaches: keeping each tab's loaded posts in memory (chosen) or loading the feed again at every switch, which is a little less code but loses the place and uses up the request allowance.
+
 ### Filter panel
 
 Folded into one line at the top by default:
@@ -104,9 +121,9 @@ Folded into one line at the top by default:
 
 ### Seen posts
 
-Added by the user on 2026-12-15. "Skip posts I've seen", on by default, skips posts that were on screen during an earlier visit, without requesting them again. "Reset seen posts" forgets them all, with Undo.
+Added by the user on 2026-12-15. "Skip posts I've seen", on by default, skips posts that were on screen during an earlier visit, without requesting them again. "Reset seen posts" forgets them all, in every tab, with Undo.
 
-- For each server, hashtag and account, the page saves ranges of post ids that were seen. When loading reaches a range, the next request starts after its end.
+- For each server, tab, hashtag and account, the page saves ranges of post ids that were seen. When loading reaches a range, the next request starts after its end.
 - A newly added source has no range, so its older posts still appear, except those already seen through another source.
 - Hashtags only share a request if their ranges are the same.
 - Posts seen during the current visit aren't skipped, so adding a filter doesn't hide what was just on screen. They are skipped after reaching the end and adding a source, or after turning the checkbox on again. **(call)**
@@ -127,7 +144,7 @@ Added by the user on 2026-12-15. "Skip posts I've seen", on by default, skips po
 
 ## How it works
 
-Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (sources, excludes, checkboxes, server, seen ranges) are stored in the browser's `localStorage`.
+Three files: `index.html`, `style.css`, `app.js`. Plain JavaScript that also works when the file is opened from disk. Settings (tabs with their sources and excludes, checkboxes, server, seen ranges) are stored in the browser's `localStorage`.
 
 Everything is read from one server's public API, `mastodon.social` by default. Servers hold copies of each other's posts, so one is enough to start with.
 

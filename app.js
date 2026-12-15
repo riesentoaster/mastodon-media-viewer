@@ -231,9 +231,15 @@ function createFeed(server, show, isAllowed, { startId = '', seen = [] } = {}) {
 
 const $ = id => document.getElementById(id);
 
-let settings; // {show: filter[], exclude: filter[], photos, videos, blur, skipSeen, server}; only change() may replace it
+let settings; // {tabs: [{id, show: filter[], exclude: filter[]}], active: id, photos, videos, blur, skipSeen, server}; only change() may replace it
 
+function tab() {
+  return settings.tabs.find(t => t.id === settings.active);
+}
+
+// What's loaded and on screen in the current tab.
 let activeFeed;
+let pending = null; // the answer activeFeed is waiting for
 let posts = []; // everything loaded, including excluded posts
 let shown = []; // the posts that aren't excluded
 let current = 0; // index in shown; shown.length means the end panel
@@ -241,7 +247,8 @@ let lastSeen = null; // the post to return to when excludes change
 let held = null; // the post that stays on screen although it was just excluded, until the user moves on
 let state = ''; // 'loading', or the status of the last load
 let lastError = null;
-const panels = new Map(); // post uri -> panel
+let panels = new Map(); // post uri -> panel
+const views = new Map(); // tab id -> all of this, for the tabs opened before
 
 // Text always goes in as plain text, never as HTML.
 function el(tag, props = {}, ...children) {
@@ -264,7 +271,7 @@ function postChip(filter) {
     excludeFilter(filter);
   });
   node.mark = () => {
-    const excluded = settings.exclude.some(f => sameFilter(f, filter));
+    const excluded = tab().exclude.some(f => sameFilter(f, filter));
     const button = node.querySelector('.remove');
     node.classList.toggle('excluded', excluded);
     button.title = button.ariaLabel = `${excluded ? 'Stop excluding' : 'Exclude'} ${filterLabel(filter)}`;
@@ -337,8 +344,9 @@ function createPanel(post) {
 // Loads the feed from the newest post. With keep, it keeps that post and the ones before it,
 // as far as they're still in Show, and loads only what comes after.
 function start(keep = null) {
-  const { server, show } = settings;
-  activeFeed = createFeed(server, show, isAllowed, { startId: keep?.id, seen: settings.skipSeen ? seenOn(seenBefore, server) : [] });
+  const { server } = settings, { show } = tab();
+  activeFeed = createFeed(server, show, isAllowed, { startId: keep?.id, seen: settings.skipSeen ? seenOn(seenBefore, seenKey()) : [] });
+  pending = null;
   startRun(keep);
   posts = keep ? posts.slice(0, posts.indexOf(keep) + 1).filter(post => matchesAny(post, show, server)) : [];
   const kept = new Map(posts.map(post => [post.uri, panels.get(post.uri)]));
@@ -351,20 +359,43 @@ function start(keep = null) {
   goTo(stays ? shown.indexOf(keep) : shown.length);
 }
 
+// Puts the current tab's posts away, to be shown again by openView().
+function closeView(id) {
+  views.set(id, { activeFeed, pending, posts, lastSeen, state, lastError, panels, run, atEnd: current === shown.length });
+  panels.forEach(panel => panel.remove());
+  panels = new Map();
+  held = null;
+}
+
+// Shows the current tab where it was left, or loads it if it wasn't open yet.
+function openView() {
+  const view = views.get(settings.active);
+  if (!view) return start();
+  ({ activeFeed, pending, posts, lastSeen, state, lastError, panels, run } = view);
+  if (state === 'loading') state = 'more'; // load() then picks up the pending answer
+  recorded = '';
+  $('end').before(...panels.values());
+  if (!view.atEnd) return render();
+  applyFilters();
+  goTo(shown.length);
+}
+
 function isAllowed(post) {
-  const { photos, videos, exclude, server } = settings;
+  const { photos, videos, server } = settings, { exclude } = tab();
   return post.media_attachments.some(m => (m.type === 'image' ? photos : videos)) && !matchesAny(post, exclude, server);
 }
 
 async function load(method = 'loadMore') {
   if (state === 'loading') return;
-  const feed = activeFeed;
   state = 'loading';
   drawEnd();
   const atEnd = current === shown.length;
+  const feed = activeFeed;
+  const answer = pending ??= feed[method]();
   try {
-    const result = await feed[method]();
-    if (feed !== activeFeed) return; // the filters changed in the meantime
+    const result = await answer;
+    if (answer !== pending) return; // the filters or the tab changed in the meantime
+    pending = null;
     for (const post of result.posts) {
       panels.set(post.uri, createPanel(post));
       posts.push(post);
@@ -380,6 +411,7 @@ async function load(method = 'loadMore') {
     }
   } catch (error) { // an answer we didn't expect: say so instead of loading forever
     if (feed !== activeFeed) return;
+    pending = null;
     console.error(error);
     state = 'error';
     lastError = new ApiError('http');
@@ -479,7 +511,7 @@ function explain(error) {
 
 function drawEnd() {
   const button = (textContent, method) => el('button', { textContent, onclick: () => load(method) });
-  if (!settings.show.length) return $('end').replaceChildren('Add a hashtag or account above to start.');
+  if (!tab().show.length) return $('end').replaceChildren('Add a hashtag or account above to start.');
   if (!settings.photos && !settings.videos) return $('end').replaceChildren('Photos and videos are both turned off in Filters.');
   const nothing = settings.skipSeen ? 'No new posts.' : 'No more posts.';
   $('end').replaceChildren(...{
@@ -529,9 +561,10 @@ document.addEventListener('keydown', e => {
 }, true);
 
 // ---------- Seen posts ----------
-// Saved per server, for each hashtag and account, as ranges of post ids: everything from the
+// Saved per server and tab, for each hashtag and account, as ranges of post ids: everything from the
 // newest to the oldest id of a range has been on screen, or was hidden by the filters.
 // {'mastodon.social': [{type, value, ranges: [[newest, oldest], ...]}]}
+// Tabs don't share them, because a post that one tab excludes may be wanted in another.
 
 const SEEN_KEY = 'mastodon-media-viewer-seen';
 
@@ -549,10 +582,15 @@ function saveSeen(seen) {
   } catch { /* blocked: nothing is skipped next time */ }
 }
 
-function seenOn(seen, server) {
+// The first tab has no id, so it uses what was saved before there were tabs.
+function seenKey() {
+  return settings.server + (settings.active && ' ' + settings.active);
+}
+
+function seenOn(seen, key) {
   const isRange = r => Array.isArray(r) && r.length === 2 && r.every(id => typeof id === 'string');
-  return Array.isArray(seen[server])
-    ? seen[server].filter(s => isFilter(s, ['tag', 'account', 'all']) && Array.isArray(s.ranges)).map(s => ({ ...s, ranges: s.ranges.filter(isRange) }))
+  return Array.isArray(seen[key])
+    ? seen[key].filter(s => isFilter(s, ['tag', 'account', 'all']) && Array.isArray(s.ranges)).map(s => ({ ...s, ranges: s.ranges.filter(isRange) }))
     : [];
 }
 
@@ -581,7 +619,7 @@ let recorded = '';
 
 function startRun(keep) {
   const start = filter => (keep ? run.get(filterLabel(filter)) ?? keep.id : null); // null: the feed's newest post
-  run = new Map(settings.show.map(filter => [filterLabel(filter), start(filter)]));
+  run = new Map(tab().show.map(filter => [filterLabel(filter), start(filter)]));
   recorded = '';
 }
 
@@ -589,10 +627,10 @@ function recordSeen() {
   const oldest = (shown[current] ?? posts.at(-1))?.id;
   if (!oldest || oldest === recorded) return;
   recorded = oldest;
-  const { server } = settings;
+  const key = seenKey();
   const all = loadSeen();
-  let list = seenOn(all, server);
-  for (const filter of settings.show) {
+  let list = seenOn(all, key);
+  for (const filter of tab().show) {
     const label = filterLabel(filter);
     if (!run.has(label)) continue;
     if (!run.get(label)) run.set(label, activeFeed.newestId());
@@ -600,11 +638,11 @@ function recordSeen() {
     const ranges = addRange(seenRanges(list, filter), [run.get(label), oldest]);
     list = [...list.filter(s => !sameFilter(s, filter)), { ...filter, ranges }];
   }
-  saveSeen({ ...all, [server]: list });
+  saveSeen({ ...all, [key]: list });
 }
 
 $('reset').onclick = () => {
-  const restore = (stored, before) => { saveSeen(stored); seenBefore = before; start(); };
+  const restore = (stored, before) => { saveSeen(stored); seenBefore = before; views.clear(); start(); };
   const previous = [loadSeen(), seenBefore];
   restore({}, {});
   notify('Seen posts were reset', { undo: () => restore(...previous) });
@@ -621,9 +659,14 @@ function loadSettings() {
     stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
   } catch { /* blocked or damaged: use the defaults */ }
   const filters = (list, types) => (Array.isArray(list) ? list : []).filter(f => isFilter(f, types));
+  const tabs = (Array.isArray(stored?.tabs) && stored.tabs.length ? stored.tabs : [stored]).map(t => ({ // before there were tabs, the filters weren't in one
+    id: typeof t?.id === 'string' ? t.id : '',
+    show: filters(t?.show, ['tag', 'account', 'all']),
+    exclude: filters(t?.exclude, ['tag', 'account', 'text', 'all']),
+  }));
   return {
-    show: filters(stored?.show, ['tag', 'account', 'all']),
-    exclude: filters(stored?.exclude, ['tag', 'account', 'text', 'all']),
+    tabs,
+    active: (tabs.find(t => t.id === stored?.active) ?? tabs[0]).id,
     photos: stored?.photos !== false,
     videos: stored?.videos !== false,
     blur: stored?.blur !== false,
@@ -644,18 +687,47 @@ function cleanServer(input) {
 }
 
 function change(next, message) {
-  const previous = settings;
+  const previous = settings, { show } = tab();
+  const moved = next.active !== previous.active;
+  if (moved) closeView(previous.active);
   settings = next;
   saveSettings();
-  if (editing && !next[editing.list].includes(editing.filter)) stopEditing();
+  if (editing && !tab()[editing.list].includes(editing.filter)) stopEditing();
   drawPanel();
   if (message) notify(message, { undo: () => change(previous) });
   else $('notice').hidden = true; // an older Undo would revert this change as well
   const differs = (...keys) => keys.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
-  if (differs('skipSeen') || (differs('show') && !shown[current])) seenBefore = loadSeen(); // also skip this visit
-  if (differs('server', 'skipSeen')) start();
-  else if (differs('show')) start(posts.indexOf(shown[current]) > 0 ? shown[current] : null); // at the first post or the end, begin with the newest
+  if (moved) return openView();
+  const showDiffers = JSON.stringify(show) !== JSON.stringify(tab().show);
+  // Also skip this visit's posts.
+  if (differs('skipSeen')) seenBefore = loadSeen();
+  else if (showDiffers && !shown[current]) seenBefore = { ...seenBefore, [seenKey()]: loadSeen()[seenKey()] };
+  if (differs('server', 'skipSeen')) {
+    views.clear();
+    start();
+  } else if (showDiffers) start(posts.indexOf(shown[current]) > 0 ? shown[current] : null); // at the first post or the end, begin with the newest
   else render();
+}
+
+// The settings with other filters in the current tab.
+function withTab(lists) {
+  return { ...settings, tabs: settings.tabs.map(t => (t === tab() ? { ...t, ...lists } : t)) };
+}
+
+function addTab() {
+  const id = String(Date.now());
+  change({ ...settings, tabs: [...settings.tabs, { id, show: [], exclude: [] }], active: id });
+  $('add').elements.filter.focus();
+}
+
+function closeTab() {
+  const { tabs } = settings;
+  const i = tabs.indexOf(tab());
+  change({ ...settings, tabs: tabs.toSpliced(i, 1), active: (tabs[i + 1] ?? tabs[i - 1]).id }, `Closed ${tabName(tab())}`);
+}
+
+function tabName({ show }) {
+  return show.map(filterLabel).join(', ').replace(/(@[^@\s]+)@[^\s,]+/g, '$1') || 'New tab'; // accounts without their server
 }
 
 // The filter from the panel that's being changed in the text box, as {list, filter}.
@@ -677,44 +749,47 @@ function stopEditing() {
 
 // The list with the filter added, or in the place of the one being edited.
 function withFilter(list, filter, replaced) {
-  return replaced ? settings[list].map(f => (f === replaced ? filter : f)) : [...settings[list], filter];
+  return replaced ? tab()[list].map(f => (f === replaced ? filter : f)) : [...tab()[list], filter];
 }
 
 // These return whether the filter was added.
 async function showFilter(filter, replaced) {
   const label = filterLabel(filter);
   if (filter.type === 'text') return notify("Text can only be excluded. Mastodon can't search text without a login."), false;
-  if (settings.show.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  if (tab().show.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
   const account = partsOf(filter).find(f => f.type === 'account');
   if (account) {
+    const { active } = settings;
     try {
       await api(settings.server, 'accounts/lookup?acct=' + encodeURIComponent(account.value));
     } catch (e) {
       return notify(e.kind === 'notfound' ? `${settings.server} doesn't know ${filterLabel(account)}.` : explain(e)), false;
     }
+    if (settings.active !== active) return notify(`${label} wasn't added, because you changed tabs.`), false;
   }
-  const exclude = settings.exclude.filter(f => !sameFilter(f, filter)); // or adding it would do nothing visible
-  change({ ...settings, show: withFilter('show', filter, replaced), exclude }, `Showing ${label}`);
+  const exclude = tab().exclude.filter(f => !sameFilter(f, filter)); // or adding it would do nothing visible
+  change(withTab({ show: withFilter('show', filter, replaced), exclude }), `Showing ${label}`);
   return true;
 }
 
 function excludeFilter(filter, replaced) {
   const label = filterLabel(filter);
-  if (settings.exclude.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
-  change({ ...settings, exclude: withFilter('exclude', filter, replaced) }, `Excluded ${label}`);
+  if (tab().exclude.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  change(withTab({ exclude: withFilter('exclude', filter, replaced) }), `Excluded ${label}`);
   return true;
 }
 
 function removeFilter(list, filter) {
-  change({ ...settings, [list]: settings[list].filter(f => !sameFilter(f, filter)) }, `Removed ${filterLabel(filter)}`);
+  change(withTab({ [list]: tab()[list].filter(f => !sameFilter(f, filter)) }), `Removed ${filterLabel(filter)}`);
 }
 
 function drawPanel() {
-  const { show, exclude, server } = settings;
-  $('filters').querySelector('summary').textContent = `Filters: ${show.length} shown, ${exclude.length} excluded`;
+  const { show, exclude } = tab();
+  drawTabs();
+  $('counts').textContent = `: ${show.length} shown, ${exclude.length} excluded`;
   if (!show.length) $('filters').open = true;
   for (const list of ['show', 'exclude']) {
-    $(list).replaceChildren(...settings[list].map(f => {
+    $(list).replaceChildren(...tab()[list].map(f => {
       const node = chip(f, 'Edit', () => startEditing(list, f), 'Remove', () => removeFilter(list, f));
       node.querySelector('.name').ariaLabel = `Edit ${filterLabel(f)}`;
       node.classList.toggle('editing', f === editing?.filter);
@@ -723,7 +798,19 @@ function drawPanel() {
   }
   for (const button of $('add').querySelectorAll('button')) button.hidden = Boolean(button.value) === Boolean(editing);
   for (const option of OPTIONS) $(option).checked = settings[option];
-  $('server').value = server;
+  $('server').value = settings.server;
+}
+
+function drawTabs() {
+  $('tabs').replaceChildren(...settings.tabs.map(t => {
+    const active = t === tab();
+    const title = t.show.map(filterLabel).join(', ') || 'New tab';
+    const name = el('button', { className: 'name', textContent: tabName(t), title, ariaCurrent: active, onclick: () => { if (!active) change({ ...settings, active: t.id }); } });
+    const close = `Close ${tabName(t)}`;
+    return el('span', { className: active ? 'tab active' : 'tab' }, name,
+      ...(active && settings.tabs.length > 1 ? [el('button', { className: 'remove', textContent: '×', title: close, ariaLabel: close, onclick: closeTab })] : []));
+  }), el('button', { className: 'new', textContent: '+', title: 'Add a tab', ariaLabel: 'Add a tab', onclick: addTab }));
+  $('tabs').querySelector('.active').scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 $('add').onsubmit = async e => {

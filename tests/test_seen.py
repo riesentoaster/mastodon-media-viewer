@@ -151,7 +151,7 @@ def test_failed_source_is_not_marked_as_seen(app, server):
     add(app, "#lichen")
     ready(app)
     add(app, "@bo@x.example")
-    app.wait_for_function("settings.show.length === 2")
+    app.wait_for_function("tab().show.length === 2")
     app.evaluate(f"localStorage.removeItem('{SEEN_KEY}')")
     server.fail = {"/statuses": 500}
     app.reload()
