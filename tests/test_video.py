@@ -1,5 +1,7 @@
-"""Videos play while they're on screen, and are paused and muted otherwise."""
-from test_panel import add
+"""Videos play with sound while they're on screen, and are paused and muted otherwise."""
+import json
+
+from test_panel import KEY, add
 from test_viewer import add_posts, count, exclude, ready, start, tap, text
 
 
@@ -12,11 +14,7 @@ def wait_until_moving(app, n=0):
     app.wait_for_function("n => { const v = document.querySelectorAll('video')[n]; return !v.paused && v.currentTime > 0.1; }", arg=n)
 
 
-def unmute(app, n=0):
-    app.evaluate("n => { document.querySelectorAll('video')[n].muted = false; }", n)
-
-
-PLAYING, OFF = (True, True), (False, True)
+PLAYING, OFF = (True, False), (False, True)
 
 
 def test_only_the_video_on_screen_plays(app, server):
@@ -30,13 +28,12 @@ def test_only_the_video_on_screen_plays(app, server):
     assert videos(app) == [OFF, PLAYING]
 
 
-def test_leaving_pauses_and_mutes_and_returning_plays_muted(app, server):
+def test_leaving_pauses_and_mutes_and_returning_plays_again(app, server):
     add_posts(server, 1, kind="video")
     add_posts(server, 1)
     start(app)
     ready(app)
     wait_until_moving(app)
-    unmute(app)
     app.keyboard.press("ArrowDown")
     assert videos(app) == [OFF]
     app.keyboard.press("ArrowUp")
@@ -48,7 +45,6 @@ def test_swiping_away_pauses_and_mutes(app, server):
     add_posts(server, 1)
     start(app)
     ready(app)
-    unmute(app)
     app.mouse.move(300, 600)
     app.mouse.wheel(0, 500)
     app.wait_for_function("current === 1")
@@ -70,7 +66,6 @@ def test_video_among_photos(app, server):
     assert videos(app) == [OFF]
     tap(app)
     wait_until_moving(app)
-    unmute(app)
     # Clicking a video uses its own controls, so the counter is the way on.
     app.locator(".post .count").click()
     assert count(app) == "3 of 3" and videos(app) == [OFF]
@@ -99,7 +94,6 @@ def test_excluding_stops_the_video(app, server):
     add_posts(server, 1)
     start(app)
     ready(app)
-    unmute(app)
     exclude(app, "account", "loud@x.example")
     assert text(app) == "post 1" and videos(app) == [OFF]
 
@@ -108,7 +102,6 @@ def test_changing_filters_stops_the_old_video(app, server):
     add_posts(server, 1, kind="video")
     start(app)
     ready(app)
-    unmute(app)
     app.evaluate("() => { window.old = document.querySelector('video'); start(); }")
     assert app.evaluate("[old.paused, old.muted]") == [True, True]
 
@@ -119,11 +112,10 @@ def test_loading_more_leaves_the_video_as_the_user_set_it(app, server):
     start(app)
     ready(app)
     wait_until_moving(app)
-    unmute(app)
-    app.evaluate("load()")
-    assert videos(app) == [(True, False)]
+    app.evaluate("() => { document.querySelector('video').muted = true; return load(); }")
+    assert videos(app) == [(True, True)]
     app.evaluate("() => { document.querySelector('video').pause(); render(); }")
-    assert videos(app) == [(False, False)]
+    assert videos(app) == [(False, True)]
 
 
 def test_hiding_the_tab_pauses_and_mutes(app, server):
@@ -131,9 +123,22 @@ def test_hiding_the_tab_pauses_and_mutes(app, server):
     start(app)
     ready(app)
     wait_until_moving(app)
-    unmute(app)
     hide = "h => { Object.defineProperty(document, 'hidden', { value: h, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }"
     app.evaluate(hide, True)
     assert videos(app) == [OFF]
     app.evaluate(hide, False)
     assert videos(app) == [PLAYING]
+
+
+def test_plays_muted_until_the_browser_allows_sound(app, server):
+    """Right after opening the page there's been no tap or key yet, so browsers refuse sound."""
+    add_posts(server, 2, kind="video")
+    saved = json.dumps({"show": [{"type": "tag", "value": "lichen"}]})
+    app.evaluate(f"s => localStorage.setItem('{KEY}', s)", saved)
+    app.reload()
+    app.wait_for_timeout(1500)  # don't look earlier: Playwright's evaluate() itself counts as a user action
+    wait_until_moving(app, 0)
+    assert videos(app) == [(True, True), OFF]
+    app.keyboard.press("ArrowDown")
+    wait_until_moving(app, 1)
+    assert videos(app) == [OFF, PLAYING]

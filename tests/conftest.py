@@ -107,11 +107,17 @@ def browser():
 
 @pytest.fixture(scope="session")
 def clip(browser):
-    """A few seconds of real, playable video, recorded from a canvas."""
+    """A few seconds of real, playable video with sound, recorded from a canvas and a tone."""
     page = browser.new_page()
+    page.mouse.click(5, 5)  # browsers only allow sound after a click
     data = page.evaluate("""async () => {
         const canvas = document.createElement('canvas'), draw = canvas.getContext('2d'), chunks = [];
-        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm' });
+        const audio = new AudioContext(), tone = audio.createOscillator(), sound = audio.createMediaStreamDestination();
+        tone.connect(sound);
+        tone.start();
+        await audio.resume();
+        const stream = new MediaStream([...canvas.captureStream(20).getTracks(), ...sound.stream.getTracks()]);
+        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
         recorder.ondataavailable = e => chunks.push(e.data);
         const timer = setInterval(() => { draw.fillStyle = `hsl(${performance.now() / 5} 80% 50%)`; draw.fillRect(0, 0, 300, 150); }, 40);
         recorder.start();

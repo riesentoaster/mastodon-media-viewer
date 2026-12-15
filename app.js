@@ -317,7 +317,14 @@ function updateVideo() {
     activeVideo.muted = true;
   }
   activeVideo = video;
-  video?.play().catch(() => {}); // the browser may refuse, for example in battery saver; the controls still work
+  if (!video) return;
+  video.muted = false;
+  video.play().catch(error => {
+    // Browsers refuse sound until the user has tapped or pressed a key, so play without it.
+    if (error.name !== 'NotAllowedError' || video !== activeVideo) return;
+    video.muted = true;
+    video.play().catch(() => {}); // refused altogether, for example to save battery; the controls still work
+  });
 }
 document.addEventListener('visibilitychange', updateVideo);
 

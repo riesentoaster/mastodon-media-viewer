@@ -52,7 +52,7 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - The block of hashtags at the end of the text is removed, since they appear as chips below it. **(call)**
 - Photos are shown whole, never cropped. Image descriptions are used as alt text.
 - Video and GIFs play automatically while they're on screen. When they leave it (next photo or post, excluded, filters changed, or the browser tab hidden), they're paused and muted. Added by the user on 2026-12-15.
-- They start muted, because browsers block autoplay with sound. The user's own pause or unmute holds while the video stays on screen. A blurred video waits until it's revealed. **(call)**
+- They start with sound, as the user asked. If the browser refuses, which it does until the user has tapped or pressed a key, they play muted instead. The user's own pause or mute holds while the video stays on screen. A blurred video waits until it's revealed. **(call)**
 - Video uses the browser's player. Clicking it doesn't navigate; in a post with several items, the counter ("2 of 4 ›") is the way on. Audio-only posts are skipped. **(call)**
 
 ### Moving around
