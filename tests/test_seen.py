@@ -120,8 +120,7 @@ def test_nothing_is_skipped_during_the_same_visit(app, server):
     assert text(app) == "post 0"
     look_at(app, 3)
     app.get_by_label("Videos and GIFs").uncheck()
-    ready(app)
-    assert text(app) == "post 0"
+    assert text(app) == "post 2" and app.evaluate("shown.length") == 5
 
 
 def test_adding_midway_does_not_mark_newer_posts_as_seen(app, server):
@@ -239,3 +238,15 @@ def test_damaged_history(app, server, stored):
     look_at(app, 2)
     come_back(app, server)
     assert text(app) == "post 2"
+
+
+def test_turning_skipping_back_on_also_skips_this_visit(app, server):
+    add_posts(server, 10)
+    visit(app, server, "#lichen", see=4)
+    skip = app.get_by_label("Skip posts I've seen")
+    skip.uncheck()
+    ready(app)
+    assert text(app) == "post 0"
+    skip.check()
+    ready(app)
+    assert text(app) == "post 4"

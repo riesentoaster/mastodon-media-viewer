@@ -125,8 +125,8 @@ function inRange(id, [newest, oldest]) {
 
 // Merges all sources into one list, newest first. Each source is paged separately, and a post is
 // only taken once every source has been loaded at least that far back.
-// Optional: types of media to keep; startId, to load only older posts; seen, the posts to skip.
-function createFeed(server, show, isAllowed, { types = ['image', 'gifv', 'video'], startId = '', seen = [] } = {}) {
+// Optional: startId, to load only older posts; seen, the posts to skip.
+function createFeed(server, show, isAllowed, { startId = '', seen = [] } = {}) {
   const source = (filters, getPath) =>
     ({ filters, label: filters.map(filterLabel).join(', '), ranges: seenRanges(seen, filters[0]), getPath, buffer: [], maxId: startId, done: false, error: null });
   const tags = show.filter(f => f.type === 'tag');
@@ -184,7 +184,7 @@ function createFeed(server, show, isAllowed, { types = ['image', 'gifv', 'video'
       while (live.every(s => s.buffer.length)) {
         const newest = live.reduce((a, b) => (isNewer(b.buffer[0].id, a.buffer[0].id) ? b : a));
         const post = newest.buffer.shift();
-        post.media_attachments = post.media_attachments.filter(m => types.includes(m.type));
+        post.media_attachments = post.media_attachments.filter(m => ['image', 'gifv', 'video'].includes(m.type));
         if (loaded.has(post.uri) || !post.media_attachments.length) continue;
         loaded.add(post.uri);
         posts.push(post);
@@ -265,7 +265,7 @@ function mediaElement(m) {
 
 function createPanel(post) {
   const media = post.media_attachments.map(mediaElement);
-  const count = el('span', { className: 'count', hidden: media.length < 2 });
+  const count = el('span', { className: 'count' });
   const warning = el('div', { className: 'warning' }, el('strong', { textContent: post.spoiler_text || 'Sensitive media' }), 'Tap to reveal');
   const stage = el('div', { className: 'stage' }, el('div', { className: 'media' }, ...media), count, warning);
 
@@ -282,18 +282,25 @@ function createPanel(post) {
 
   const node = el('article', { className: 'post' }, stage, info);
   node.classList.toggle('sensitive', post.sensitive);
-  let photo = 0;
-  const showPhoto = i => {
-    photo = i;
-    media.forEach((m, n) => { m.hidden = n !== i; });
-    count.textContent = `${i + 1} of ${media.length}`;
+  let item = media[0];
+  const wanted = () => media.filter(m => (m.tagName === 'VIDEO' ? settings.videos : settings.photos));
+  // Shows the current item, or the first one if the current kind is turned off.
+  node.refresh = () => {
+    const items = wanted();
+    if (!items.includes(item)) item = items[0];
+    media.forEach(m => { m.hidden = m !== item; });
+    count.hidden = items.length < 2;
+    count.textContent = `${items.indexOf(item) + 1} of ${items.length}`;
   };
-  showPhoto(0);
+  node.refresh();
   // Reveals the post or turns to another photo. Returns false if there's nothing left to do here.
   node.turn = direction => {
+    const items = wanted();
+    const next = items[items.indexOf(item) + direction];
     if (node.matches('body.blur .sensitive:not(.revealed)')) node.classList.add('revealed');
-    else if (media[photo + direction]) showPhoto(photo + direction);
+    else if (next) item = next;
     else return false;
+    node.refresh();
     return true;
   };
   stage.onclick = e => {
@@ -307,13 +314,8 @@ function createPanel(post) {
 // Loads the feed from the newest post. With keep, it keeps that post and the ones before it,
 // as far as they're still in Show, and loads only what comes after.
 function start(keep = null) {
-  const { server, show, photos, videos } = settings;
-  activeFeed = createFeed(server, photos || videos ? show : [], post => !matchesAny(post, settings.exclude, settings.server),
-    {
-      types: [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])],
-      startId: keep?.id,
-      seen: settings.skipSeen ? seenOn(seenBefore, server) : [],
-    });
+  const { server, show } = settings;
+  activeFeed = createFeed(server, show, isAllowed, { startId: keep?.id, seen: settings.skipSeen ? seenOn(seenBefore, server) : [] });
   startRun(keep);
   posts = keep ? posts.slice(0, posts.indexOf(keep) + 1).filter(post => matchesAny(post, show, server)) : [];
   const kept = new Map(posts.map(post => [post.uri, panels.get(post.uri)]));
@@ -321,10 +323,14 @@ function start(keep = null) {
   const stays = posts.includes(keep);
   if (!stays) held = null;
   lastSeen = stays ? keep : posts.at(-1) ?? null;
-  state = '';
-  applyExcludes();
+  state = 'more'; // so that goTo loads the first posts
+  applyFilters();
   goTo(stays ? shown.indexOf(keep) : shown.length);
-  load();
+}
+
+function isAllowed(post) {
+  const { photos, videos, exclude, server } = settings;
+  return post.media_attachments.some(m => (m.type === 'image' ? photos : videos)) && !matchesAny(post, exclude, server);
 }
 
 async function load(method = 'loadMore') {
@@ -356,22 +362,25 @@ async function load(method = 'loadMore') {
     lastError = new ApiError('http');
   }
   const position = current;
-  applyExcludes();
+  applyFilters();
   // Only scroll if new posts took the place of the end panel. Otherwise it could interrupt a swipe.
   if (atEnd) goTo(position); else settle(position);
 }
 
-function applyExcludes() {
-  shown = posts.filter(post => post === held || !matchesAny(post, settings.exclude, settings.server));
+function applyFilters() {
+  shown = posts.filter(post => post === held || isAllowed(post));
   const allowed = new Set(shown);
-  for (const post of posts) panels.get(post.uri).hidden = !allowed.has(post);
+  for (const post of posts) {
+    panels.get(post.uri).hidden = !allowed.has(post);
+    panels.get(post.uri).refresh();
+  }
   document.body.classList.toggle('blur', settings.blur);
   drawEnd();
 }
 
-// Reapplies the excludes, keeping the current post or moving to the next one that's still allowed.
+// Reapplies the filters to what's loaded, keeping the current post or moving to the next one that's still allowed.
 function render() {
-  applyExcludes();
+  applyFilters();
   if (!lastSeen) return goTo(0);
   const next = posts.slice(posts.indexOf(lastSeen)).find(post => shown.includes(post));
   goTo(next ? shown.indexOf(next) : shown.length);
@@ -388,7 +397,7 @@ function settle(index) {
   if (held && shown[current] !== held) {
     const target = shown[current];
     held = null;
-    applyExcludes();
+    applyFilters();
     current = target ? shown.indexOf(target) : shown.length;
   }
   lastSeen = shown[current] ?? lastSeen;
@@ -399,7 +408,7 @@ function settle(index) {
   }
   recordSeen();
   updateVideo();
-  if (state === 'more' && shown.length - current < 8) load();
+  if (state === 'more' && shown.length - current < 8 && (settings.photos || settings.videos)) load();
 }
 
 function step(direction) {
@@ -451,7 +460,7 @@ function drawEnd() {
   if (!settings.photos && !settings.videos) return $('end').replaceChildren('Photos and videos are both turned off in Filters.');
   const nothing = settings.skipSeen ? 'No new posts.' : 'No more posts.';
   $('end').replaceChildren(...{
-    end: [shown.length ? 'No more posts.' : posts.length ? 'No posts left. Remove an exclude to see more.' : nothing],
+    end: [shown.length ? 'No more posts.' : posts.length ? 'No posts left. Change your filters to see more.' : nothing],
     paused: ['Nothing new in the last few pages because of your filters.', button('Keep looking', 'loadMore')],
     error: [lastError && explain(lastError), button('Retry', 'retry')],
   }[state] ?? ['Loading…']);
@@ -539,7 +548,7 @@ function addRange(ranges, [newest, oldest]) {
   return [...apart, [newest, oldest]].sort((a, b) => (isNewer(a[0], b[0]) ? -1 : 1));
 }
 
-// Only posts from earlier visits are skipped, so changing filters doesn't hide what was just on screen.
+// Normally only posts from earlier visits are skipped, so adding a filter doesn't hide what was just on screen.
 let seenBefore = loadSeen();
 
 // Where the uninterrupted stretch that's being looked at began, for each source: label -> post id.
@@ -620,7 +629,8 @@ function change(next, message) {
   if (message) notify(message, { undo: () => change(previous) });
   else $('notice').hidden = true; // an older Undo would revert this change as well
   const differs = (...keys) => keys.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
-  if (differs('server', 'photos', 'videos', 'skipSeen')) start();
+  if (differs('skipSeen') || (differs('show') && !shown[current])) seenBefore = loadSeen(); // also skip this visit
+  if (differs('server', 'skipSeen')) start();
   else if (differs('show')) start(posts.indexOf(shown[current]) > 0 ? shown[current] : null); // at the first post or the end, begin with the newest
   else render();
 }

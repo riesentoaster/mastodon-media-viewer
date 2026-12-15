@@ -143,7 +143,7 @@ def test_exclude_everything_and_bring_it_back(app, server):
     app.wait_for_function("state === 'end'")
     app.keyboard.press("ArrowDown")
     exclude(app, "tag", "lichen")
-    assert text(app) == "No posts left. Remove an exclude to see more."
+    assert text(app) == "No posts left. Change your filters to see more."
     app.evaluate("() => { settings.exclude = []; render(); }")
     assert text(app) == "post 1"
 

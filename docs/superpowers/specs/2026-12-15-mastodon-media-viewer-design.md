@@ -75,7 +75,7 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - Every account and hashtag is a chip. × excludes it. Clicking its name adds it to Show. **(call)**
 - Excluding from a post hides all other matching posts immediately, but that post stays until the user moves on, so several of its hashtags can be excluded. Excluded chips turn red, and their × takes the exclude back. Changed by the user on 2026-12-15.
 - Excluding from the filter panel hides matching posts immediately, including the current one, and moves to the next allowed post.
-- Adding to or removing from Show keeps the current post and the ones before it, and loads what comes after with the new filters. Newer posts from an added source appear after a reload. If the current post's own source is removed, it moves to the next post. On the first post or past the last one, the feed starts from the newest post instead. Changed by the user on 2026-12-15.
+- Adding to or removing from Show keeps the current post and the ones before it, and loads what comes after with the new filters. Newer posts from an added source appear after a reload. If the current post's own source is removed, it moves to the next post. On the first post, the feed starts from the newest post instead. Past the last one, it starts with the newest post that hasn't been seen. Changed by the user on 2026-12-15.
 - After either action, a message in the top bar offers Undo for 3 seconds. Messages never cover the media.
 
 ### Filter panel
@@ -98,7 +98,7 @@ Folded into one line at the top by default:
 
 ### Photos and videos
 
-"Photos" and "Videos and GIFs" are both on by default. Turning one off removes that kind of media, and posts left without any. Posts with both keep the rest. Changing either restarts the feed from the newest post **(call)**. Added by the user on 2026-12-15.
+"Photos" and "Videos and GIFs" are both on by default. Turning one off removes that kind of media, and posts left without any. Posts with both keep the rest. This only hides what's already loaded: nothing is requested again, and the current post stays, or the next one that's left is shown. Added by the user on 2026-12-15.
 
 ### Seen posts
 
@@ -107,7 +107,7 @@ Added by the user on 2026-12-15. "Skip posts I've seen", on by default, skips po
 - For each server, hashtag and account, the page saves ranges of post ids that were seen. When loading reaches a range, the next request starts after its end.
 - A newly added source has no range, so its older posts still appear, except those already seen through another source.
 - Hashtags only share a request if their ranges are the same.
-- Nothing is skipped within one visit, so changing filters doesn't hide what was just on screen. **(call)**
+- Posts seen during the current visit aren't skipped, so adding a filter doesn't hide what was just on screen. They are skipped after reaching the end and adding a source, or after turning the checkbox on again. **(call)**
 - Posts inside a range that were hidden by filters count as seen. Turning the checkbox off shows them. A source that failed to load isn't recorded.
 - A post that reaches the server late can fall inside a range and be missed.
 
@@ -163,7 +163,7 @@ Post text arrives as HTML written by strangers and is never inserted as HTML. It
 | Too many requests (429) | The limit was reached, and when it resets |
 | Server unreachable | The server couldn't be reached, with a retry button |
 | One source fails, others work | The feed continues, and the message names the failed source |
-| Everything is excluded | No posts left; remove an exclude |
+| Everything is excluded | No posts left; change your filters |
 | End of all sources | No more posts |
 
 ## Known limits
