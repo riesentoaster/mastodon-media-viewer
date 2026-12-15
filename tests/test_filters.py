@@ -1,0 +1,69 @@
+import pytest
+
+SERVER = "mastodon.social"
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("#Lichen", {"type": "tag", "value": "lichen"}),
+    (" #Zürich ", {"type": "tag", "value": "zürich"}),
+    ("@Ana@Pixelfed.social", {"type": "account", "value": "ana@pixelfed.social"}),
+    ("@ana", {"type": "account", "value": "ana@mastodon.social"}),
+    ("Give  away", {"type": "text", "value": "give away"}),
+    ("", None), ("#", None), ("#two words", None), ("@", None), ("@a@b@c", None),
+])
+def test_parse_filter(app, raw, want):
+    assert app.evaluate("([r, s]) => parseFilter(r, s)", [raw, SERVER]) == want
+
+
+@pytest.mark.parametrize("kind,value,label", [
+    ("tag", "lichen", "#lichen"),
+    ("account", "ana@pixelfed.social", "@ana@pixelfed.social"),
+    ("text", "giveaway", '"giveaway"'),
+])
+def test_filter_label(app, kind, value, label):
+    assert app.evaluate("f => filterLabel(f)", {"type": kind, "value": value}) == label
+
+
+@pytest.mark.parametrize("a,b,want", [
+    (("tag", "zürich"), ("tag", "zurich"), True),
+    (("tag", "straße"), ("tag", "strasse"), True),
+    (("tag", "cat"), ("text", "cat"), False),
+    (("text", "über"), ("text", "uber"), False),
+])
+def test_same_filter(app, a, b, want):
+    a, b = ({"type": t, "value": v} for t, v in (a, b))
+    assert app.evaluate("([a, b]) => sameFilter(a, b)", [a, b]) is want
+
+
+@pytest.mark.parametrize("kind,value,post,want", [
+    ("tag", "lichen", dict(tags=["Lichen"]), True),
+    ("tag", "lichen", dict(tags=["lichens"]), False),
+    ("tag", "zürich", dict(tags=["zurich"]), True),
+    ("account", "ana@mastodon.social", dict(acct="Ana"), True),
+    ("account", "ana@mastodon.social", dict(acct="ana@other.example"), False),
+    ("text", "cat", dict(text="<p>On vacation</p>"), False),
+    ("text", "cat", dict(text="<p>My CAT.</p>"), True),
+    ("text", "give away", dict(text="<p>give<br>away</p>"), True),
+    ("text", "über", dict(text="<p>darüber</p>"), False),
+    ("text", "über", dict(text="<p>Über uns</p>"), True),
+    ("text", "c++", dict(text="<p>I like c++ a lot</p>"), True),
+    ("text", "spider", dict(spoiler_text="Spider!"), True),
+    ("text", "spider", dict(description="a spider on moss"), True),
+])
+def test_is_excluded(app, server, kind, value, post, want):
+    excludes = [{"type": "tag", "value": "unrelated"}, {"type": kind, "value": value}]
+    assert app.evaluate("([p, e, s]) => isExcluded(p, e, s)", [server.add(**post), excludes, SERVER]) is want
+
+
+def test_plain_text_keeps_breaks_and_drops_markup(app):
+    html = '<p>One<br>two &amp; <a href="x">three</a></p><p>Four</p><script>bad()</script>'
+    assert app.evaluate("h => plainText(h)", html) == "One\ntwo & three\n\nFour"
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Nice #moss today\n\n#a #Über_b\n#c", "Nice #moss today"),
+    ("#only #tags", ""),
+    ("No tags", "No tags"),
+])
+def test_strip_trailing_tags(app, text, want):
+    assert app.evaluate("t => stripTrailingTags(t)", text) == want
