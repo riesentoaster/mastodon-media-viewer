@@ -250,17 +250,15 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-function chip(filter, onName, removeLabel, onRemove) {
+function chip(filter, nameLabel, onName, removeLabel, onRemove) {
   const label = filterLabel(filter);
-  const name = onName
-    ? el('button', { className: 'name', textContent: label, title: `Show ${label}`, onclick: onName })
-    : el('span', { className: 'name', textContent: label });
+  const name = el('button', { className: 'name', textContent: label, title: `${nameLabel} ${label}`, onclick: onName });
   const title = `${removeLabel} ${label}`;
   return el('span', { className: 'chip' }, name, el('button', { className: 'remove', textContent: '×', title, ariaLabel: title, onclick: onRemove }));
 }
 
 function postChip(filter) {
-  const node = chip(filter, () => showFilter(filter), 'Exclude', () => {
+  const node = chip(filter, 'Show', () => showFilter(filter), 'Exclude', () => {
     if (node.classList.contains('excluded')) return removeFilter('exclude', filter);
     held = shown[current]; // so more can be excluded from the same post
     excludeFilter(filter);
@@ -649,6 +647,7 @@ function change(next, message) {
   const previous = settings;
   settings = next;
   saveSettings();
+  if (editing && !next[editing.list].includes(editing.filter)) stopEditing();
   drawPanel();
   if (message) notify(message, { undo: () => change(previous) });
   else $('notice').hidden = true; // an older Undo would revert this change as well
@@ -659,11 +658,33 @@ function change(next, message) {
   else render();
 }
 
+// The filter from the panel that's being changed in the text box, as {list, filter}.
+let editing = null;
+
+function startEditing(list, filter) {
+  editing = { list, filter };
+  drawPanel();
+  const input = $('add').elements.filter;
+  input.value = filter.type === 'text' ? filter.value : filterLabel(filter);
+  input.focus();
+}
+
+function stopEditing() {
+  editing = null;
+  $('add').elements.filter.value = '';
+  drawPanel();
+}
+
+// The list with the filter added, or in the place of the one being edited.
+function withFilter(list, filter, replaced) {
+  return replaced ? settings[list].map(f => (f === replaced ? filter : f)) : [...settings[list], filter];
+}
+
 // These return whether the filter was added.
-async function showFilter(filter) {
+async function showFilter(filter, replaced) {
   const label = filterLabel(filter);
   if (filter.type === 'text') return notify("Text can only be excluded. Mastodon can't search text without a login."), false;
-  if (settings.show.some(f => sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  if (settings.show.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
   const account = partsOf(filter).find(f => f.type === 'account');
   if (account) {
     try {
@@ -673,14 +694,14 @@ async function showFilter(filter) {
     }
   }
   const exclude = settings.exclude.filter(f => !sameFilter(f, filter)); // or adding it would do nothing visible
-  change({ ...settings, show: [...settings.show, filter], exclude }, `Showing ${label}`);
+  change({ ...settings, show: withFilter('show', filter, replaced), exclude }, `Showing ${label}`);
   return true;
 }
 
-function excludeFilter(filter) {
+function excludeFilter(filter, replaced) {
   const label = filterLabel(filter);
-  if (settings.exclude.some(f => sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
-  change({ ...settings, exclude: [...settings.exclude, filter] }, `Excluded ${label}`);
+  if (settings.exclude.some(f => f !== replaced && sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
+  change({ ...settings, exclude: withFilter('exclude', filter, replaced) }, `Excluded ${label}`);
   return true;
 }
 
@@ -693,8 +714,14 @@ function drawPanel() {
   $('filters').querySelector('summary').textContent = `Filters: ${show.length} shown, ${exclude.length} excluded`;
   if (!show.length) $('filters').open = true;
   for (const list of ['show', 'exclude']) {
-    $(list).replaceChildren(...settings[list].map(f => chip(f, null, 'Remove', () => removeFilter(list, f))));
+    $(list).replaceChildren(...settings[list].map(f => {
+      const node = chip(f, 'Edit', () => startEditing(list, f), 'Remove', () => removeFilter(list, f));
+      node.querySelector('.name').ariaLabel = `Edit ${filterLabel(f)}`;
+      node.classList.toggle('editing', f === editing?.filter);
+      return node;
+    }));
   }
+  for (const button of $('add').querySelectorAll('button')) button.hidden = Boolean(button.value) === Boolean(editing);
   for (const option of OPTIONS) $(option).checked = settings[option];
   $('server').value = server;
 }
@@ -704,14 +731,19 @@ $('add').onsubmit = async e => {
   const input = e.target.elements.filter;
   const filter = parseFilter(input.value, settings.server);
   if (!filter) return notify('Use #hashtag, @user@server, a word, or #several #together.');
+  if (editing && sameFilter(filter, editing.filter)) return stopEditing();
   const typed = input.value;
-  const added = await (e.submitter?.value === 'exclude' ? excludeFilter(filter) : showFilter(filter));
+  const list = editing?.list ?? e.submitter?.value;
+  const added = await (list === 'exclude' ? excludeFilter : showFilter)(filter, editing?.filter);
   if (added && input.value === typed) input.value = '';
 };
 
 for (const option of OPTIONS) {
   $(option).onchange = e => change({ ...settings, [option]: e.target.checked });
 }
+
+$('cancel').onclick = stopEditing;
+$('add').onkeydown = e => { if (e.key === 'Escape' && editing) stopEditing(); };
 
 $('server').onchange = e => {
   const server = cleanServer(e.target.value);

@@ -93,6 +93,7 @@ Folded into one line at the top by default:
 
 - One input: `#` means hashtag, `@` means account, anything else is text.
 - Several hashtags, or an account and hashtags, separated by spaces, form one filter that only matches posts with all of them: `#lichen #macro`, `@ana@pixelfed.social #moss`. Separate filters in a list still mean either. Works in Show and Exclude. At most one account per filter. Added by the user on 2026-12-15.
+- Clicking a filter in the panel puts it in the text box to be changed. Save replaces it in the same list and place; Cancel or Esc leaves it. Added by the user on 2026-12-15.
 - Text can only be excluded. Trying to show it explains why.
 - An account that can't be found gives a message and isn't added.
 - With nothing in Show, the panel is open and invites the user to add a hashtag. **(call)**

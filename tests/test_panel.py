@@ -539,3 +539,93 @@ def test_combined_filters_in_the_panel(app, server):
     reload(app)
     ready(app)
     assert text(app) == "post 1" and labels(app, "exclude") == ["#ai #macro"]
+
+
+def edit(app, label, value=None, key="Enter"):
+    app.get_by_role("button", name=f"Edit {label}", exact=True).click()
+    if value is not None:
+        field(app).fill(value)
+        app.keyboard.press(key)
+
+
+def test_editing_a_filter_in_show(app, server):
+    for n in range(40):
+        add_posts(server, 1, tags=["lichen", "macro"] if n % 2 else ["lichen"])
+    add(app, "#lichen")
+    add(app, "#fern")
+    ready(app)
+    app.evaluate("goTo(5)")
+    edit(app, "#lichen")
+    assert field(app).input_value() == "#lichen"
+    expect(field(app)).to_be_focused()
+    field(app).fill("#lichen #macro")
+    app.get_by_role("button", name="Save").click()
+    ready(app, 2)
+    assert labels(app, "show") == ["#lichen #macro", "#fern"]  # same spot in the list
+    assert text(app) == "post 5" and feed_texts(app) == [1, 3, 5] + list(range(7, 40, 2))
+    assert field(app).input_value() == ""
+    edit(app, "#lichen #macro", "#lichen")
+    app.wait_for_function("settings.show[0].value === 'lichen'")
+    assert text(app) == "post 5"
+    app.locator("#notice").get_by_role("button", name="Undo").click()
+    assert labels(app, "show") == ["#lichen #macro", "#fern"]
+
+
+def test_editing_an_exclude_stays_an_exclude(app, server):
+    add(app, "give away", "Exclude")
+    edit(app, '"give away"')
+    assert field(app).input_value() == "give away"
+    field(app).fill("#ai")
+    app.keyboard.press("Enter")
+    assert labels(app, "exclude") == ["#ai"] and labels(app, "show") == []
+
+
+def test_cancelling_an_edit(app, server):
+    add(app, "#lichen")
+    for cancel in (lambda: app.keyboard.press("Escape"), lambda: app.get_by_role("button", name="Cancel").click()):
+        edit(app, "#lichen")
+        expect(app.locator("#show .chip.editing")).to_have_count(1)
+        expect(app.get_by_role("button", name="Show", exact=True)).to_be_hidden()
+        field(app).fill("#other")
+        cancel()
+        assert field(app).input_value() == "" and labels(app, "show") == ["#lichen"]
+        expect(app.locator(".chip.editing")).to_have_count(0)
+        expect(app.get_by_role("button", name="Save")).to_be_hidden()
+    add(app, "#moss")
+    assert labels(app, "show") == ["#lichen", "#moss"]
+
+
+def test_mistakes_while_editing(app, server):
+    add(app, "#lichen")
+    add(app, "#moss")
+    edit(app, "#lichen", "#moss")
+    expect(app.locator("#notice")).to_have_text("#moss is already in the list.")
+    field(app).fill("#")
+    app.keyboard.press("Enter")
+    expect(app.locator("#notice")).to_contain_text("Use #hashtag")
+    field(app).fill("@gone@x.example #moss")
+    app.keyboard.press("Enter")
+    expect(app.locator("#notice")).to_contain_text("doesn't know")
+    assert labels(app, "show") == ["#lichen", "#moss"]
+    expect(app.locator(".chip.editing .name")).to_have_text("#lichen")
+
+
+def test_saving_without_changes(app, server):
+    add_posts(server, 3)
+    add(app, "#lichen")
+    ready(app)
+    requests = len(server.requests)
+    edit(app, "#lichen", "#Lichen")
+    expect(app.locator(".chip.editing")).to_have_count(0)
+    assert field(app).input_value() == "" and labels(app, "show") == ["#lichen"]
+    assert len(server.requests) == requests
+
+
+def test_removing_the_filter_being_edited(app, server):
+    add(app, "#lichen")
+    add(app, "#moss")
+    edit(app, "#lichen")
+    app.get_by_role("button", name="Remove #lichen").click()
+    assert field(app).input_value() == ""
+    expect(app.get_by_role("button", name="Show", exact=True)).to_be_visible()
+    assert labels(app, "show") == ["#moss"]

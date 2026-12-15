@@ -8,6 +8,7 @@ It's a plain web page with no backend, login or dependencies. Open `index.html` 
 
 - **Filters:** add `#hashtag` or `@user@server` to Show or Exclude, or any word to Exclude. Excludes always win.
 - **Combining:** `#lichen #macro` in one filter needs both hashtags, and `@user@server #moss` shows only that account's #moss posts. Separate filters mean either.
+- **Changing a filter:** click it in the list, edit it and save.
 - **Photos, videos and GIFs:** turn off either kind with its checkbox.
 - **In a post:** × excludes an account or hashtag; clicking its name adds it to Show.
 - **Next photo, then next post:** tap the photo or press →. The left side or ← goes back.
