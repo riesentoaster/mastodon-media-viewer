@@ -77,9 +77,9 @@ function containsWords(text, words) {
   return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu').test(text.replace(/\s+/g, ' '));
 }
 
-function isExcluded(post, excludes, server) {
+function matchesAny(post, filters, server) {
   const text = [plainText(post.content), post.spoiler_text, ...post.media_attachments.map(m => m.description || '')].join('\n');
-  return excludes.some(f =>
+  return filters.some(f =>
     f.type === 'tag' ? post.tags.some(t => tagKey(t.name) === tagKey(f.value))
       : f.type === 'account' ? fullAcct(post.account, server) === f.value
         : containsWords(text, f.value));
@@ -120,10 +120,11 @@ function isNewer(a, b) {
 }
 
 // Merges all sources into one list, newest first. Each source is paged separately, and a post is
-// only taken once every source has been loaded at least that far back.
-function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video']) {
+// only taken once every source has been loaded at least that far back. Only posts older than
+// startId are loaded, if given.
+function createFeed(server, show, isAllowed, types = ['image', 'gifv', 'video'], startId = '') {
   const source = (filters, getPath) =>
-    ({ label: filters.map(filterLabel).join(', '), getPath, buffer: [], maxId: '', done: false, error: null });
+    ({ label: filters.map(filterLabel).join(', '), getPath, buffer: [], maxId: startId, done: false, error: null });
   const tags = show.filter(f => f.type === 'tag');
   const sources = show.filter(f => f.type === 'account').map(f => {
     let id;
@@ -291,17 +292,21 @@ function createPanel(post) {
   return node;
 }
 
-function start() {
+// Loads the feed from the newest post. With keep, it keeps that post and the ones before it,
+// as far as they're still in Show, and loads only what comes after.
+function start(keep = null) {
   const { server, show, photos, videos } = settings;
-  activeFeed = createFeed(server, photos || videos ? show : [], post => !isExcluded(post, settings.exclude, settings.server),
-    [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])]);
-  posts = [];
-  lastSeen = null;
-  held = null;
+  activeFeed = createFeed(server, photos || videos ? show : [], post => !matchesAny(post, settings.exclude, settings.server),
+    [...(photos ? ['image'] : []), ...(videos ? ['gifv', 'video'] : [])], keep?.id);
+  posts = keep ? posts.slice(0, posts.indexOf(keep) + 1).filter(post => matchesAny(post, show, server)) : [];
+  const kept = new Map(posts.map(post => [post.uri, panels.get(post.uri)]));
+  panels.forEach((panel, uri) => { if (!kept.has(uri)) { panel.remove(); panels.delete(uri); } });
+  const stays = posts.includes(keep);
+  if (!stays) held = null;
+  lastSeen = stays ? keep : posts.at(-1) ?? null;
   state = '';
-  panels.clear();
-  $('feed').replaceChildren($('end'));
-  render();
+  applyExcludes();
+  goTo(stays ? shown.indexOf(keep) : shown.length);
   load();
 }
 
@@ -339,7 +344,7 @@ async function load(method = 'loadMore') {
 }
 
 function applyExcludes() {
-  shown = posts.filter(post => post === held || !isExcluded(post, settings.exclude, settings.server));
+  shown = posts.filter(post => post === held || !matchesAny(post, settings.exclude, settings.server));
   const allowed = new Set(shown);
   for (const post of posts) panels.get(post.uri).hidden = !allowed.has(post);
   document.body.classList.toggle('blur', settings.blur);
@@ -510,8 +515,10 @@ function change(next, message) {
   drawPanel();
   if (message) notify(message, { undo: () => change(previous) });
   else $('notice').hidden = true; // an older Undo would revert this change as well
-  const loaded = s => JSON.stringify([s.show, s.server, s.photos, s.videos]);
-  if (loaded(previous) === loaded(next)) render(); else start();
+  const differs = (...keys) => keys.some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]));
+  if (differs('server', 'photos', 'videos')) start();
+  else if (differs('show')) start(posts.indexOf(shown[current]) > 0 ? shown[current] : null); // at the first post or the end, begin with the newest
+  else render();
 }
 
 // These return whether the filter was added.

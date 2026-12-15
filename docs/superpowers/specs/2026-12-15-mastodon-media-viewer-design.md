@@ -75,7 +75,7 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - Every account and hashtag is a chip. × excludes it. Clicking its name adds it to Show. **(call)**
 - Excluding from a post hides all other matching posts immediately, but that post stays until the user moves on, so several of its hashtags can be excluded. Excluded chips turn red, and their × takes the exclude back. Changed by the user on 2026-12-15.
 - Excluding from the filter panel hides matching posts immediately, including the current one, and moves to the next allowed post.
-- Adding to Show rebuilds the feed from the newest post. **(call)**
+- Adding to or removing from Show keeps the current post and the ones before it, and loads what comes after with the new filters. Newer posts from an added source appear after a reload. If the current post's own source is removed, it moves to the next post. On the first post or past the last one, the feed starts from the newest post instead. Changed by the user on 2026-12-15.
 - After either action, a message in the top bar offers Undo for 3 seconds. Messages never cover the media.
 
 ### Filter panel

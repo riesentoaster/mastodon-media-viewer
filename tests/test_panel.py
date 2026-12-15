@@ -373,3 +373,89 @@ def test_undo_never_reverts_a_later_checkbox(app, server):
     expect(app.locator("#notice")).to_be_visible()
     app.get_by_label("Blur sensitive media").uncheck()
     expect(app.locator("#notice")).to_be_hidden(timeout=500)
+
+
+def mixed_feed(app, server):
+    """60 posts, alternating #lichen and #moss; only #lichen is shown, and post 20 is on screen."""
+    for n in range(60):
+        add_posts(server, 1, tags=["moss"] if n % 2 else ["lichen"], acct="mo@x.example" if n % 2 else "li@x.example")
+    add(app, "#lichen")
+    ready(app)
+    app.evaluate("goTo(10)")
+    assert text(app) == "post 20"
+
+
+def feed_texts(app):
+    app.wait_for_function("state !== 'loading'")
+    app.evaluate("async () => { while (state === 'more') await load(); }")
+    return [int(t.split()[1]) for t in app.evaluate("shown.map(p => plainText(p.content))")]
+
+
+SEEN = list(range(0, 21, 2))  # the #lichen posts up to number 20
+
+
+@pytest.mark.parametrize("value", ["#moss", "@mo@x.example"])
+def test_adding_to_show_keeps_the_place(app, server, value):
+    mixed_feed(app, server)
+    add(app, value)
+    app.wait_for_function("settings.show.length === 2 && shown.length > 11 && state !== 'loading'")
+    assert text(app) == "post 20"
+    assert feed_texts(app) == SEEN + list(range(21, 60))
+    app.evaluate("document.activeElement.blur()")
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 21"
+
+
+def test_undoing_an_addition_keeps_the_place(app, server):
+    mixed_feed(app, server)
+    add(app, "#moss")
+    app.locator("#notice").get_by_role("button", name="Undo").click()
+    ready(app, 11)
+    assert text(app) == "post 20" and feed_texts(app) == list(range(0, 60, 2))
+
+
+def test_removing_from_show_keeps_the_place(app, server):
+    mixed_feed(app, server)
+    add(app, "#moss")
+    app.wait_for_function("shown.length > 11 && state !== 'loading'")
+    app.evaluate("goTo(13)")
+    assert text(app) == "post 23"
+    app.get_by_role("button", name="Remove #lichen").click()
+    ready(app, 2)
+    assert text(app) == "post 23" and feed_texts(app) == list(range(21, 60, 2))
+
+
+def test_removing_the_source_of_the_current_post_moves_to_the_next(app, server):
+    mixed_feed(app, server)
+    add(app, "#moss")
+    app.wait_for_function("shown.length > 11 && state !== 'loading'")
+    app.evaluate("goTo(12)")
+    assert text(app) == "post 22"
+    app.get_by_role("button", name="Remove #lichen").click()
+    ready(app, 2)
+    assert text(app) == "post 23" and feed_texts(app) == list(range(21, 60, 2))
+
+
+def test_adding_to_show_keeps_a_post_that_was_just_excluded(app, server):
+    mixed_feed(app, server)
+    panel(app).get_by_role("button", name="Exclude @li@x.example").click()
+    add(app, "#moss")
+    ready(app, 2)
+    assert text(app) == "post 20"
+
+
+def test_adding_at_the_start_or_the_end_begins_with_the_newest(app, server):
+    add_posts(server, 2, tags=["moss"])
+    add_posts(server, 2, tags=["lichen"])
+    add_posts(server, 1, tags=["fern"])
+    server.posts.sort(key=lambda p: p["id"], reverse=True)
+    add(app, "#lichen")
+    ready(app)
+    add(app, "#moss")
+    ready(app, 2)
+    assert text(app) == "post 0"
+    app.evaluate("goTo(99)")
+    assert text(app) == "No more posts."
+    add(app, "#fern")
+    ready(app, 4)
+    assert text(app) == "post 0"

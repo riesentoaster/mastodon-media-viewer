@@ -52,9 +52,9 @@ def test_same_filter(app, a, b, want):
     ("text", "spider", dict(spoiler_text="Spider!"), True),
     ("text", "spider", dict(description="a spider on moss"), True),
 ])
-def test_is_excluded(app, server, kind, value, post, want):
+def test_matches_any(app, server, kind, value, post, want):
     excludes = [{"type": "tag", "value": "unrelated"}, {"type": kind, "value": value}]
-    assert app.evaluate("([p, e, s]) => isExcluded(p, e, s)", [server.add(**post), excludes, SERVER]) is want
+    assert app.evaluate("([p, e, s]) => matchesAny(p, e, s)", [server.add(**post), excludes, SERVER]) is want
 
 
 def test_plain_text_keeps_breaks_and_drops_markup(app):
