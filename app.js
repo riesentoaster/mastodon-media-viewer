@@ -210,7 +210,14 @@ function mediaElement(m) {
   const src = m.url || m.remote_url || m.preview_url;
   const alt = m.description || '';
   if (m.type === 'image') return el('img', { loading: 'lazy', src, alt, title: alt, draggable: false });
-  return el('video', { preload: 'none', src, poster: m.preview_url || '', controls: true, muted: true, playsInline: true, loop: m.type === 'gifv', title: alt });
+  const video = el('video', { preload: 'none', src, poster: m.preview_url || '', controls: true, muted: true, playsInline: true, loop: m.type === 'gifv', title: alt });
+  video.onvolumechange = () => {
+    const silent = video.muted || !video.volume;
+    if (video !== activeVideo || (silent && video === refusedSound)) return; // our doing, not the user's
+    refusedSound = null;
+    wantSound = !silent;
+  };
+  return video;
 }
 
 function createPanel(post) {
@@ -329,6 +336,8 @@ function step(direction) {
 // Plays the video on screen, and pauses and mutes the one that just left it. A video that stays
 // on screen is left alone, so the user's own pause and sound settings hold.
 let activeVideo = null;
+let wantSound = true; // the user's last choice on any video counts for all that follow
+let refusedSound = null; // the video the browser only allowed without sound
 function updateVideo() {
   const panel = document.hidden || !shown[current] ? null : panels.get(shown[current].uri);
   const blurred = panel?.matches('body.blur .sensitive:not(.revealed)');
@@ -340,10 +349,11 @@ function updateVideo() {
   }
   activeVideo = video;
   if (!video) return;
-  video.muted = false;
+  video.muted = !wantSound;
   video.play().catch(error => {
     // Browsers refuse sound until the user has tapped or pressed a key, so play without it.
     if (error.name !== 'NotAllowedError' || video !== activeVideo) return;
+    refusedSound = video;
     video.muted = true;
     video.play().catch(() => {}); // refused altogether, for example to save battery; the controls still work
   });

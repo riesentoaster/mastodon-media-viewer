@@ -10,7 +10,7 @@ It's a plain web page with no backend, login or dependencies. Open `index.html` 
 - **In a post:** × excludes an account or hashtag; clicking its name adds it to Show.
 - **Next photo, then next post:** tap the photo or press →. The left side or ← goes back.
 - **Next post:** swipe up, scroll or press ↓. Swipe down or ↑ goes back.
-- **Video** plays by itself with sound while it's on screen. Browsers only allow sound after your first tap or key press, so a video right at the start plays muted.
+- **Video** plays by itself with sound while it's on screen. Browsers only allow sound after your first tap or key press, so a video right at the start plays muted. Mute one and the following ones stay muted too, until you turn sound back on.
 
 Filters are saved in your browser only.
 

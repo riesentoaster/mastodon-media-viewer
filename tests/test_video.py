@@ -142,3 +142,60 @@ def test_plays_muted_until_the_browser_allows_sound(app, server):
     app.keyboard.press("ArrowDown")
     wait_until_moving(app, 1)
     assert videos(app) == [OFF, PLAYING]
+
+
+def set_muted(app, n, muted):
+    """What the sound button in the video's own controls does."""
+    app.evaluate("([n, m]) => { document.querySelectorAll('video')[n].muted = m; }", [n, muted])
+    app.wait_for_timeout(50)
+
+
+def test_muting_one_video_mutes_the_ones_after_it(app, server):
+    add_posts(server, 4, kind="video")
+    start(app)
+    ready(app)
+    wait_until_moving(app, 0)
+    set_muted(app, 0, True)
+    app.keyboard.press("ArrowDown")
+    wait_until_moving(app, 1)
+    app.keyboard.press("ArrowDown")
+    wait_until_moving(app, 2)
+    assert videos(app) == [OFF, OFF, (True, True), OFF]
+    set_muted(app, 2, False)
+    app.keyboard.press("ArrowDown")
+    wait_until_moving(app, 3)
+    assert videos(app) == [OFF, OFF, OFF, PLAYING]
+    app.keyboard.press("ArrowUp")
+    assert videos(app) == [OFF, OFF, PLAYING, OFF]
+
+
+def test_leaving_a_video_does_not_count_as_muting(app, server):
+    add_posts(server, 3, kind="video")
+    start(app)
+    ready(app)
+    for key in ["ArrowDown", "ArrowUp", "ArrowDown", "ArrowDown"]:
+        app.keyboard.press(key)
+    app.wait_for_timeout(200)
+    app.keyboard.press("ArrowUp")
+    wait_until_moving(app, 1)
+    assert videos(app) == [OFF, PLAYING, OFF]
+
+
+def test_turning_the_volume_to_zero_counts_as_muting(app, server):
+    add_posts(server, 2, kind="video")
+    start(app)
+    ready(app)
+    app.evaluate("() => { document.querySelector('video').volume = 0; }")
+    app.wait_for_timeout(50)
+    app.keyboard.press("ArrowDown")
+    assert videos(app) == [OFF, (True, True)]
+
+
+def test_changing_filters_keeps_the_sound_choice(app, server):
+    add_posts(server, 1, kind="video")
+    start(app)
+    ready(app)
+    set_muted(app, 0, True)
+    start(app)
+    ready(app)
+    assert videos(app) == [(True, True)]
