@@ -36,8 +36,11 @@ p { margin: 0; }
 .chip .remove { padding: 4px 12px; color: var(--dim); border-radius: 99px; }
 .chip .remove:hover { background: var(--exclude); color: #000; }
 
-.below-panel { position: relative; }
-#notice { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; box-shadow: 0 4px 20px #0008; overflow-wrap: anywhere; }
+/* Messages sit in the top bar, at most two lines high, so they never cover the media. */
+header { position: relative; }
+#notice { position: absolute; top: 0; right: 0; height: 38px; max-width: 100%; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--bg); font-size: 13px; line-height: 16px; }
+#notice span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#notice button { flex: none; padding: 4px 12px; }
 
 @media (max-width: 760px) {
   .post { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }

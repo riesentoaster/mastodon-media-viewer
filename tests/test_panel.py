@@ -228,3 +228,34 @@ def test_tapping_the_photo_works_with_panel_open(app, server):
     ready(app)
     tap(app)
     assert text(app) == "post 1"
+
+
+@pytest.mark.parametrize("width", [390, 1200])
+@pytest.mark.parametrize("which", ["undo", "long", "failed"])
+def test_notice_stays_off_the_media(app, server, width, which):
+    app.set_viewport_size({"width": width, "height": 800})
+    add_posts(server, 2, tags=["lichen", "averylonghashtagforonesmallphone"])
+    add(app, "#lichen")
+    ready(app)
+    app.locator("#filters summary").click()
+    before = app.locator("#feed").bounding_box()
+    app.evaluate({
+        "undo": "() => { excludeFilter({ type: 'tag', value: 'averylonghashtagforonesmallphone' }); }",
+        "long": "() => { showFilter({ type: 'text', value: 'cat' }); }",
+        "failed": "() => notify(\"Couldn't load \" + '@someone@a-long-server.example, '.repeat(6), { keep: true })",
+    }[which])
+    notice = app.locator("#notice").bounding_box()
+    assert notice["y"] + notice["height"] <= before["y"] and notice["x"] >= 0 and notice["x"] + notice["width"] <= width
+    assert app.locator("#feed").bounding_box() == before
+    if which != "long":
+        app.locator("#notice button").click()
+        expect(app.locator("#notice")).to_be_hidden()
+
+
+def test_notice_goes_away_quickly(app, server):
+    add(app, "#moss", "Exclude")
+    expect(app.locator("#notice")).to_be_visible()
+    app.wait_for_timeout(2000)
+    expect(app.locator("#notice")).to_be_visible()
+    app.wait_for_timeout(1500)
+    expect(app.locator("#notice")).to_be_hidden(timeout=1)

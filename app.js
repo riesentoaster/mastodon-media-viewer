@@ -352,11 +352,11 @@ let noticeTimer;
 function notify(message, { undo, keep } = {}) {
   clearTimeout(noticeTimer);
   const hide = () => { $('notice').hidden = true; };
-  $('notice').replaceChildren(el('span', { textContent: message }),
+  $('notice').replaceChildren(el('span', { textContent: message, title: message }),
     ...(undo ? [el('button', { textContent: 'Undo', onclick: () => { hide(); undo(); } })] : []),
     ...(keep ? [el('button', { textContent: 'OK', onclick: hide })] : []));
   $('notice').hidden = false;
-  if (!keep) noticeTimer = setTimeout(hide, 8000);
+  if (!keep) noticeTimer = setTimeout(hide, 3000);
 }
 
 // After a swipe, find out which panel it ended on.

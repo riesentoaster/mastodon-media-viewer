@@ -75,7 +75,7 @@ Layouts were tried as mockups with live posts: grid, stream, and side by side. T
 - Every account and hashtag is a chip. × excludes it. Clicking its name adds it to Show. **(call)**
 - Excluding hides matching posts immediately and moves to the next allowed post. If the current post is still allowed, it stays on screen.
 - Adding to Show rebuilds the feed from the newest post. **(call)**
-- After either action, a short message at the top offers Undo.
+- After either action, a message in the top bar offers Undo for 3 seconds. Messages never cover the media.
 
 ### Filter panel
 
