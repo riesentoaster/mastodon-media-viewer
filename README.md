@@ -1,5 +1,7 @@
 # Mastodon media viewer
 
+> Disclaimer: Unreviewed, written by Claude Fable
+
 Browse photos and videos from the Mastodon hashtags and accounts you choose, one post per screen. Exclude any hashtag, account or word with one click.
 
 It's a plain web page with no backend, login or dependencies. Open `index.html` in a browser, or put the files on any static host such as GitHub Pages.
