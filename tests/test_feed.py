@@ -145,3 +145,44 @@ def test_ids_that_are_not_numbers(app, server):
         post["id"] = "BDU" + post["id"]
     open_feed(app, tags("lichen") + [account("bo@example.com")])
     assert load_all(app) == ([p["id"] for p in server.posts], "end")
+
+
+def combined(value):
+    return {"type": "all", "value": value}
+
+
+def test_hashtags_together(app, server):
+    for names in (["a"], ["b"], ["a", "b"], ["a", "b", "c"]):
+        server.add(tags=names)
+    open_feed(app, [combined("#a #b")])
+    assert load_all(app)[0] == [p["id"] for p in server.posts[2:]]
+    assert "/tag/a?all[]=b&" in server.requests[0]
+
+
+def test_more_hashtags_than_the_server_accepts(app, server):
+    server.add(tags=list("abcdef"))
+    match = server.add(tags=list("abcdefg"))
+    open_feed(app, [combined("#a #b #c #d #e #f #g")])
+    assert load_all(app)[0] == [match["id"]]
+
+
+def test_account_with_hashtags(app, server):
+    server.add(tags=["moss"], acct="bo@x.example")
+    server.add(tags=["fern"], acct="ana@x.example")
+    one = server.add(tags=["moss"], acct="ana@x.example")
+    both = server.add(tags=["moss", "macro"], acct="ana@x.example")
+    open_feed(app, [combined("#moss @ana@x.example")])
+    assert load_all(app)[0] == [one["id"], both["id"]]
+    assert "tagged=moss&" in server.requests[-1]
+    open_feed(app, [combined("@ana@x.example #moss #macro")])
+    assert load_all(app)[0] == [both["id"]]
+
+
+def test_combined_next_to_separate_sources(app, server):
+    server.add(tags=["moss"], acct="ana@x.example")
+    server.add(tags=["fern"], acct="ana@x.example")
+    server.add(tags=["lichen"])
+    server.add(tags=["moss"])
+    server.add(tags=["moss", "lichen"], acct="ana@x.example")
+    open_feed(app, [combined("@ana@x.example #moss")] + tags("lichen"))
+    assert load_all(app)[0] == [server.posts[i]["id"] for i in (0, 2, 4)]

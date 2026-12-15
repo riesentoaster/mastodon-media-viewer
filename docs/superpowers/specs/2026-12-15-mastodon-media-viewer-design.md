@@ -92,6 +92,7 @@ Folded into one line at the top by default:
 ```
 
 - One input: `#` means hashtag, `@` means account, anything else is text.
+- Several hashtags, or an account and hashtags, separated by spaces, form one filter that only matches posts with all of them: `#lichen #macro`, `@ana@pixelfed.social #moss`. Separate filters in a list still mean either. Works in Show and Exclude. At most one account per filter. Added by the user on 2026-12-15.
 - Text can only be excluded. Trying to show it explains why.
 - An account that can't be found gives a message and isn't added.
 - With nothing in Show, the panel is open and invites the user to add a hashtag. **(call)**
@@ -132,6 +133,8 @@ Everything is read from one server's public API, `mastodon.social` by default. S
 | Need | Request |
 |---|---|
 | Hashtags | `GET /api/v1/timelines/tag/{first}?any[]={others}&only_media=true&limit=40` |
+| Several hashtags together | `GET /api/v1/timelines/tag/{first}?all[]={others}`, at most five; the page checks the rest |
+| An account's posts with a hashtag | `GET /api/v1/accounts/{id}/statuses?tagged={tag}`, one hashtag; the page checks the rest |
 | Find an account | `GET /api/v1/accounts/lookup?acct={user@server}` |
 | Account posts | `GET /api/v1/accounts/{id}/statuses?only_media=true&limit=40` |
 | Older posts | `max_id={oldest id received}` |

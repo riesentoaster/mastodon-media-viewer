@@ -250,3 +250,16 @@ def test_turning_skipping_back_on_also_skips_this_visit(app, server):
     skip.check()
     ready(app)
     assert text(app) == "post 4"
+
+
+def test_combined_filters_have_their_own_history(app, server):
+    for n in range(40):
+        add_posts(server, 1, tags=["lichen", "macro"] if n % 2 else ["lichen"])
+    visit(app, server, "#lichen #macro", see=5)  # up to post 9
+    come_back(app, server)
+    assert text(app) == "post 11"
+    app.locator("#filters summary").click()
+    add(app, "#lichen")
+    ready(app)
+    come_back(app, server)
+    assert numbers(app) == [2, 4, 6, 8, 10] + list(range(12, 40))  # 0 and 11 were on screen too

@@ -9,6 +9,11 @@ SERVER = "mastodon.social"
     ("@Ana@Pixelfed.social", {"type": "account", "value": "ana@pixelfed.social"}),
     ("@ana", {"type": "account", "value": "ana@mastodon.social"}),
     ("Give  away", {"type": "text", "value": "give away"}),
+    ("#Lichen  #macro", {"type": "all", "value": "#lichen #macro"}),
+    ("@Ana #moss #macro", {"type": "all", "value": "@ana@mastodon.social #moss #macro"}),
+    ("#moss @ana@x.example", {"type": "all", "value": "#moss @ana@x.example"}),
+    ("#lichen #LICHEN", {"type": "tag", "value": "lichen"}),
+    ("@a @b", None), ("#lichen #", None),
     ("", None), ("#", None), ("#two words", None), ("@", None), ("@a@b@c", None),
 ])
 def test_parse_filter(app, raw, want):
@@ -19,6 +24,7 @@ def test_parse_filter(app, raw, want):
     ("tag", "lichen", "#lichen"),
     ("account", "ana@pixelfed.social", "@ana@pixelfed.social"),
     ("text", "giveaway", '"giveaway"'),
+    ("all", "@ana@x.example #moss", "@ana@x.example #moss"),
 ])
 def test_filter_label(app, kind, value, label):
     assert app.evaluate("f => filterLabel(f)", {"type": kind, "value": value}) == label
@@ -28,6 +34,8 @@ def test_filter_label(app, kind, value, label):
     (("tag", "zürich"), ("tag", "zurich"), True),
     (("tag", "straße"), ("tag", "strasse"), True),
     (("tag", "cat"), ("text", "cat"), False),
+    (("all", "#zürich #night"), ("all", "#night #zurich"), True),
+    (("all", "#a #b"), ("all", "#a #c"), False),
     (("text", "über"), ("text", "uber"), False),
 ])
 def test_same_filter(app, a, b, want):
@@ -41,6 +49,10 @@ def test_same_filter(app, a, b, want):
     ("tag", "zürich", dict(tags=["zurich"]), True),
     ("tag", "łódź", dict(tags=["lodz"]), True),
     ("tag", "kızılay", dict(tags=["Kizilay"]), True),
+    ("all", "#lichen #macro", dict(tags=["Macro", "fern", "Lichen"]), True),
+    ("all", "#lichen #macro", dict(tags=["lichen"]), False),
+    ("all", "@ana@x.example #moss", dict(acct="ana@x.example", tags=["moss"]), True),
+    ("all", "@ana@x.example #moss", dict(acct="bo@x.example", tags=["moss"]), False),
     ("account", "ana@mastodon.social", dict(acct="Ana"), True),
     ("account", "ana@mastodon.social", dict(acct="ana@other.example"), False),
     ("text", "cat", dict(text="<p>On vacation</p>"), False),

@@ -117,8 +117,9 @@ def test_show_removes_matching_exclude(app, server):
 
 @pytest.mark.parametrize("value,button,message", [
     ("cat", "Show", "Text can only be excluded. Mastodon can't search text without a login."),
-    ("#two words", "Exclude", "Use #hashtag, @user@server or a word."),
-    ("", "Show", "Use #hashtag, @user@server or a word."),
+    ("#two words", "Exclude", "Use #hashtag, @user@server, a word, or #several #together."),
+    ("", "Show", "Use #hashtag, @user@server, a word, or #several #together."),
+    ("@gone@x.example #moss", "Show", "mastodon.social doesn't know @gone@x.example."),
     ("#LICHEN", "Show", "#lichen is already in the list."),
     ("@gone@x.example", "Show", "mastodon.social doesn't know @gone@x.example."),
 ])
@@ -210,6 +211,7 @@ def test_filters_changed_while_loading(app, server):
 
 @pytest.mark.parametrize("stored", [
     "{", "null", '{"show": 5}', '{"show": [{"type": "x"}]}', '{"show": [null], "exclude": [{"type": "tag"}], "server": 3}',
+    '{"show": [{"type": "all", "value": "oops"}], "exclude": [{"type": "all", "value": "# #"}]}',
 ])
 def test_damaged_settings(app, server, stored):
     app.evaluate(f"s => localStorage.setItem('{KEY}', s)", stored)
@@ -521,3 +523,19 @@ def test_adding_at_the_start_begins_with_the_newest_and_at_the_end_with_the_unse
     add(app, "#fern")
     ready(app)
     assert text(app) == "post 4" and app.evaluate("shown.length") == 1
+
+
+def test_combined_filters_in_the_panel(app, server):
+    add_posts(server, 1, tags=["lichen"])
+    add_posts(server, 1, tags=["lichen", "macro"])
+    add_posts(server, 1, tags=["lichen", "macro", "ai"])
+    add(app, "#lichen #macro")
+    ready(app)
+    assert labels(app, "show") == ["#lichen #macro"] and app.evaluate("shown.length") == 2
+    add(app, "#MACRO #lichen")
+    expect(app.locator("#notice")).to_have_text("#macro #lichen is already in the list.")
+    add(app, "#ai #macro", "Exclude")
+    assert app.evaluate("shown.length") == 1
+    reload(app)
+    ready(app)
+    assert text(app) == "post 1" and labels(app, "exclude") == ["#ai #macro"]

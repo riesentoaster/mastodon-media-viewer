@@ -1,7 +1,8 @@
 // Mastodon media viewer. Plain script, no dependencies: open index.html to run it.
 
 // ---------- Filters ----------
-// A filter is {type: 'tag' | 'account' | 'text', value}.
+// A filter is {type: 'tag' | 'account' | 'text', value}, or several hashtags and at most one account
+// that must all match: {type: 'all', value: '@ana@example.com #moss'}.
 
 // Servers store #zürich as "zurich", so hashtags are compared without accents.
 function tagKey(name) {
@@ -12,6 +13,13 @@ function tagKey(name) {
 // Returns null if the input can't be understood.
 function parseFilter(input, server) {
   const value = input.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (/^[#@].* /.test(value)) {
+    const parts = value.split(' ').map(word => parseFilter(word, server));
+    if (parts.some(f => !f || f.type === 'text')) return null;
+    const unique = parts.filter((f, i) => parts.findIndex(g => sameFilter(f, g)) === i);
+    if (unique.filter(f => f.type === 'account').length > 1) return null; // a post has one author
+    return unique.length === 1 ? unique[0] : { type: 'all', value: unique.map(filterLabel).join(' ') };
+  }
   if (value.startsWith('#')) {
     return /^#[\p{L}\p{M}\p{N}_·]+$/u.test(value) ? { type: 'tag', value: value.slice(1) } : null;
   }
@@ -23,11 +31,23 @@ function parseFilter(input, server) {
 }
 
 function filterLabel({ type, value }) {
-  return type === 'tag' ? '#' + value : type === 'account' ? '@' + value : `"${value}"`;
+  return { tag: '#' + value, account: '@' + value, text: `"${value}"`, all: value }[type];
+}
+
+// The single filters that must all match.
+function partsOf(filter) {
+  return filter.type === 'all' ? filter.value.split(' ').map(word => parseFilter(word)) : [filter];
 }
 
 function sameFilter(a, b) {
-  return a.type === b.type && (a.type === 'tag' ? tagKey(a.value) === tagKey(b.value) : a.value === b.value);
+  const key = filter => partsOf(filter).map(f => (f.type === 'tag' ? '#' + tagKey(f.value) : filterLabel(f))).sort().join(' ');
+  return key(a) === key(b);
+}
+
+// For filters read from storage, which may be damaged.
+function isFilter(filter, types) {
+  return types.includes(filter?.type) && typeof filter.value === 'string' && filter.value !== ''
+    && (filter.type !== 'all' || parseFilter(filter.value)?.type === 'all');
 }
 
 // Servers leave the domain out for their own accounts.
@@ -79,10 +99,11 @@ function containsWords(text, words) {
 
 function matchesAny(post, filters, server) {
   const text = [plainText(post.content), post.spoiler_text, ...post.media_attachments.map(m => m.description || '')].join('\n');
-  return filters.some(f =>
+  const matches = f =>
     f.type === 'tag' ? post.tags.some(t => tagKey(t.name) === tagKey(f.value))
       : f.type === 'account' ? fullAcct(post.account, server) === f.value
-        : containsWords(text, f.value));
+        : containsWords(text, f.value);
+  return filters.some(filter => partsOf(filter).every(matches));
 }
 
 // ---------- Reading from the server ----------
@@ -130,11 +151,14 @@ function createFeed(server, show, isAllowed, { startId = '', seen = [] } = {}) {
   const source = (filters, getPath) =>
     ({ filters, label: filters.map(filterLabel).join(', '), ranges: seenRanges(seen, filters[0]), getPath, buffer: [], maxId: startId, done: false, error: null });
   const tags = show.filter(f => f.type === 'tag');
-  const sources = show.filter(f => f.type === 'account').map(f => {
+  const sources = show.filter(f => f.type !== 'tag').map(f => {
+    const account = partsOf(f).find(part => part.type === 'account');
+    const [first, ...others] = partsOf(f).filter(part => part.type === 'tag').map(part => encodeURIComponent(part.value));
+    if (!account) return source([f], async () => `timelines/tag/${first}?${others.slice(0, TAGS_PER_REQUEST - 1).map(t => `all[]=${t}&`).join('')}`);
     let id;
     return source([f], async () => {
-      id ??= (await api(server, 'accounts/lookup?acct=' + encodeURIComponent(f.value))).id;
-      return `accounts/${id}/statuses?`;
+      id ??= (await api(server, 'accounts/lookup?acct=' + encodeURIComponent(account.value))).id;
+      return `accounts/${id}/statuses?${first ? `tagged=${first}&` : ''}`;
     });
   });
   // Hashtags can only share a request if the same posts can be skipped for all of them.
@@ -154,7 +178,8 @@ function createFeed(server, show, isAllowed, { startId = '', seen = [] } = {}) {
     try {
       const page = await api(server, await s.getPath() + 'only_media=true&limit=40' + (s.maxId && '&max_id=' + s.maxId));
       if (!Array.isArray(page)) throw new ApiError('network');
-      s.buffer = page.filter(post => !isSeen(post));
+      // The server can't check every combination of hashtags, so check again here.
+      s.buffer = page.filter(post => (s.filters[0].type !== 'all' || matchesAny(post, s.filters, server)) && !isSeen(post));
       s.done = !page.length;
       if (!page.length) return;
       s.maxId = page.at(-1).id;
@@ -529,7 +554,7 @@ function saveSeen(seen) {
 function seenOn(seen, server) {
   const isRange = r => Array.isArray(r) && r.length === 2 && r.every(id => typeof id === 'string');
   return Array.isArray(seen[server])
-    ? seen[server].filter(s => typeof s?.value === 'string' && Array.isArray(s.ranges)).map(s => ({ ...s, ranges: s.ranges.filter(isRange) }))
+    ? seen[server].filter(s => isFilter(s, ['tag', 'account', 'all']) && Array.isArray(s.ranges)).map(s => ({ ...s, ranges: s.ranges.filter(isRange) }))
     : [];
 }
 
@@ -597,11 +622,10 @@ function loadSettings() {
   try {
     stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
   } catch { /* blocked or damaged: use the defaults */ }
-  const filters = (list, types) =>
-    (Array.isArray(list) ? list : []).filter(f => types.includes(f?.type) && typeof f.value === 'string' && f.value);
+  const filters = (list, types) => (Array.isArray(list) ? list : []).filter(f => isFilter(f, types));
   return {
-    show: filters(stored?.show, ['tag', 'account']),
-    exclude: filters(stored?.exclude, ['tag', 'account', 'text']),
+    show: filters(stored?.show, ['tag', 'account', 'all']),
+    exclude: filters(stored?.exclude, ['tag', 'account', 'text', 'all']),
     photos: stored?.photos !== false,
     videos: stored?.videos !== false,
     blur: stored?.blur !== false,
@@ -640,11 +664,12 @@ async function showFilter(filter) {
   const label = filterLabel(filter);
   if (filter.type === 'text') return notify("Text can only be excluded. Mastodon can't search text without a login."), false;
   if (settings.show.some(f => sameFilter(f, filter))) return notify(`${label} is already in the list.`), false;
-  if (filter.type === 'account') {
+  const account = partsOf(filter).find(f => f.type === 'account');
+  if (account) {
     try {
-      await api(settings.server, 'accounts/lookup?acct=' + encodeURIComponent(filter.value));
+      await api(settings.server, 'accounts/lookup?acct=' + encodeURIComponent(account.value));
     } catch (e) {
-      return notify(e.kind === 'notfound' ? `${settings.server} doesn't know ${label}.` : explain(e)), false;
+      return notify(e.kind === 'notfound' ? `${settings.server} doesn't know ${filterLabel(account)}.` : explain(e)), false;
     }
   }
   const exclude = settings.exclude.filter(f => !sameFilter(f, filter)); // or adding it would do nothing visible
@@ -678,7 +703,7 @@ $('add').onsubmit = async e => {
   e.preventDefault();
   const input = e.target.elements.filter;
   const filter = parseFilter(input.value, settings.server);
-  if (!filter) return notify('Use #hashtag, @user@server or a word.');
+  if (!filter) return notify('Use #hashtag, @user@server, a word, or #several #together.');
   const typed = input.value;
   const added = await (e.submitter?.value === 'exclude' ? excludeFilter(filter) : showFilter(filter));
   if (added && input.value === typed) input.value = '';

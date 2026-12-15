@@ -15,6 +15,10 @@ CORS = {"access-control-allow-origin": "*", "access-control-expose-headers": "X-
 RESET = "2030-01-01T12:00:00.000Z"
 
 
+def names(post):
+    return {t["name"].lower() for t in post["tags"]}
+
+
 class FakeServer:
     def __init__(self):
         self.posts, self.requests = [], []
@@ -82,9 +86,12 @@ class FakeServer:
             return (200, found) if found else (404, {"error": "Record not found"})
         if path[:2] == ["timelines", "tag"]:
             wanted = {path[2].lower(), *(t.lower() for t in query.get("any[]", [])[:4])}
-            posts = [p for p in self.posts if wanted & {t["name"].lower() for t in p["tags"]}]
+            required = {t.lower() for t in query.get("all[]", [])[:4]}
+            posts = [p for p in self.posts if wanted & names(p) and required <= names(p)]
         elif path[0] == "accounts" and path[2] == "statuses":
             posts = [p for p in self.posts if p["account"]["id"] == path[1]]
+            if "tagged" in query:
+                posts = [p for p in posts if query["tagged"][0].lower() in names(p)]
         else:
             return 404, {"error": "Record not found"}
         if "max_id" in query:
