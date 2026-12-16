@@ -13,7 +13,7 @@ It's a plain web page with no backend, login or dependencies. Open `index.html` 
 - **Combining:** `#lichen #macro` in one filter needs both hashtags, and `@user@server #moss` shows only that account's #moss posts. Separate filters mean either.
 - **Changing a filter:** click it in the list, edit it and save.
 - **Photos, videos and GIFs:** turn off either kind with its checkbox.
-- **In a post:** × excludes an account or hashtag; clicking its name adds it to Show.
+- **In a post:** × excludes an account or hashtag; clicking its name adds it to Show. "Open profile" opens the account's page.
 - **Next photo, then next post:** tap the photo or press →. The left side or ← goes back.
 - **Next post:** swipe up, scroll or press ↓. Swipe down or ↑ goes back.
 - **Video** plays by itself with sound while it's on screen. Browsers only allow sound after your first tap or key press, so a video right at the start plays muted. Mute one and the following ones stay muted too, until you turn sound back on.

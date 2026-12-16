@@ -300,15 +300,16 @@ function createPanel(post) {
   const stage = el('div', { className: 'stage' }, el('div', { className: 'media' }, ...media), count, warning);
 
   const tags = new Map(post.tags.map(t => [tagKey(t.name), { type: 'tag', value: t.name.toLowerCase() }]));
-  const original = el('a', { className: 'original', target: '_blank', rel: 'noopener', textContent: 'Open original' });
-  if (/^https?:\/\//i.test(post.url || post.uri)) original.href = post.url || post.uri;
+  const link = (textContent, href) => (/^https?:\/\//i.test(href) ? [el('a', { className: 'open', target: '_blank', rel: 'noopener', textContent, href })] : []);
   const info = el('div', { className: 'info' },
-    el('div', { className: 'chips' }, postChip({ type: 'account', value: fullAcct(post.account, settings.server) })),
+    el('div', { className: 'chips' }, postChip({ type: 'account', value: fullAcct(post.account, settings.server) }),
+      ...link('Open profile', post.account.url)),
     el('p', { className: 'spoiler', textContent: post.spoiler_text, hidden: !post.spoiler_text }),
     el('p', { className: 'text' }, ...postText(post.content).map(part => (typeof part === 'string' ? part
       : el('a', { href: part.href, target: '_blank', rel: 'noopener', textContent: part.text })))),
     el('div', { className: 'chips' }, ...[...tags.values()].map(postChip)),
-    el('p', { className: 'meta' }, new Date(post.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), ' · ', original));
+    el('p', { className: 'meta' }, new Date(post.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+      ...link('Open original', post.url || post.uri).flatMap(a => [' · ', a])));
 
   const node = el('article', { className: 'post' }, stage, info);
   node.classList.toggle('sensitive', post.sensitive);

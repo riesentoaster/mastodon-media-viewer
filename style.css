@@ -28,9 +28,9 @@ p { margin: 0; }
 .text:empty { display: none; }
 .spoiler { font-weight: 600; overflow-wrap: anywhere; }
 .meta { color: var(--dim); font-size: 13px; }
-.original { color: inherit; }
+.open { color: var(--dim); font-size: 13px; }
 
-.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; }
 .chip .name { padding: 4px 0 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button.name:hover { color: var(--show); }

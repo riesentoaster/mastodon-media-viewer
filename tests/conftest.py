@@ -31,7 +31,7 @@ class FakeServer:
         """Add a post older than all earlier ones."""
         n = len(self.posts) + 1
         full = (acct if "@" in acct else acct + "@mastodon.social").lower()
-        account = self.accounts.setdefault(full, {"id": str(len(self.accounts) + 1), "acct": acct})
+        account = self.accounts.setdefault(full, {"id": str(len(self.accounts) + 1), "acct": acct, "url": f"https://example.com/@{acct}"})
         post = {
             "id": str(10**17 - n),
             "uri": f"https://example.com/posts/{n}",

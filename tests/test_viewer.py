@@ -228,10 +228,11 @@ def test_unsafe_content(app, server):
     server.add(url="https://example.com/ok")
     start(app)
     ready(app)
-    links = app.locator(".post .original")
-    assert [links.nth(i).get_attribute("href") for i in range(2)] == [None, "https://example.com/ok"]
+    links = app.locator(".post .meta a")
+    assert app.locator(".post").count() == 2
+    assert links.evaluate_all("all => all.map(a => a.href)") == ["https://example.com/ok"]
     assert app.evaluate("window.hacked") is None
-    assert links.nth(1).get_attribute("rel") == "noopener"
+    assert links.get_attribute("rel") == "noopener"
 
 
 def test_trailing_hashtags_become_chips(app, server):
@@ -335,3 +336,17 @@ def test_link_before_trailing_hashtags(app, server):
     start(app)
     ready(app)
     assert text(app) == "One\n\nTwo https://a.example"
+
+
+def test_profile_link(app, server):
+    add_posts(server, 1, acct="ana@example.com")
+    add_posts(server, 1, acct="eve@example.com")
+    server.accounts["eve@example.com"]["url"] = "javascript:alert(1)"
+    start(app)
+    ready(app)
+    link = panel(app).get_by_role("link", name="Open profile")
+    assert link.get_attribute("href") == "https://example.com/@ana@example.com"
+    assert link.get_attribute("target") == "_blank" and link.get_attribute("rel") == "noopener"
+    app.keyboard.press("ArrowDown")
+    assert text(app) == "post 1"
+    expect(panel(app).get_by_text("Open profile")).to_have_count(0)
